@@ -429,22 +429,25 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
             <EmptyState title="No products match" description={query ? "Try a different search term." : "Add products in the Products tab."} />
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filtered.map((p) => (
-                <button key={p.id} onClick={() => addToCart(p)} disabled={p.stock_quantity <= 0}
-                  className="card group flex flex-col gap-2 p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-card-xl disabled:cursor-not-allowed disabled:opacity-50 sm:p-3">
+              {filtered.map((p) => {
+                const out = p.stock_quantity <= 0;
+                return (
+                <button key={p.id} onClick={() => addToCart(p)}
+                  className={`card group flex flex-col gap-2 p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-card-xl sm:p-3 ${out ? "border-amber-300 bg-amber-50/60 ring-1 ring-inset ring-amber-200" : ""}`}>
                   <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-ink-50 ring-1 ring-inset ring-ink-200/60">
                     {p.image_url ? <img src={p.image_url} alt={p.name} onError={handleImageError} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" /> : <div className="flex h-full w-full items-center justify-center text-ink-300"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="M3 8v8l9 5 9-5V8" /><path d="M12 13v8" /></svg></div>}
                   </div>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-ink-900 sm:text-sm">{p.name}</p>
-                    <p className="text-[10px] text-ink-400 sm:text-xs">PLU {p.plu} · {p.stock_quantity.toFixed(0)} in stock</p>
+                    <p className={`text-[10px] sm:text-xs ${out ? "text-amber-700" : "text-ink-400"}`}>PLU {p.plu} · {p.stock_quantity.toFixed(0)} in stock</p>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-brand-700 sm:text-sm">{formatMoney(p.selling_incl)}</span>
-                    {p.stock_quantity <= 0 ? <span className="chip bg-rose-100 text-rose-700">Out</span> : <span className="chip bg-brand-100 text-brand-700 opacity-0 transition group-hover:opacity-100">Add</span>}
+                    {out ? <span className="chip bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-300">Out</span> : <span className="chip bg-brand-100 text-brand-700 opacity-0 transition group-hover:opacity-100">Add</span>}
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
