@@ -1,4 +1,3 @@
-import * as XLSX from "xlsx";
 import { parseCSV } from "./csv";
 import type { OrderCourse, VatCategory } from "./types";
 
@@ -19,6 +18,7 @@ export function normalizeSpreadsheetKey(key: string): string {
  */
 export async function readSpreadsheet(file: File): Promise<SpreadsheetRow[]> {
   if (/\.(xlsx|xls)$/i.test(file.name)) {
+    const XLSX = await import("xlsx");
     const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array" });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     if (!sheet) throw new Error("The workbook does not contain any sheets.");
@@ -47,12 +47,13 @@ export function mapSpreadsheetRows(rows: SpreadsheetRow[], aliases: Record<strin
   });
 }
 
-export function downloadXlsx(
+export async function downloadXlsx(
   filename: string,
   sheetName: string,
   rows: Record<string, unknown>[],
   headers?: string[],
-): void {
+): Promise<void> {
+  const XLSX = await import("xlsx");
   const columns = headers ?? Object.keys(rows[0] ?? {});
   const worksheet = XLSX.utils.json_to_sheet(rows, { header: columns });
 

@@ -223,7 +223,7 @@ async function toggleAvailable(item: MenuItem, toasts: Toasts, reload: () => voi
   reload();
 }
 
-function exportMenu(items: MenuItem[], categories: MenuCategory[]) {
+async function exportMenu(items: MenuItem[], categories: MenuCategory[]) {
   if (items.length === 0) return;
   const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   const rows = items.map((item) => ({
@@ -243,7 +243,7 @@ function exportMenu(items: MenuItem[], categories: MenuCategory[]) {
     "Barcode": item.bar_code ?? "",
   }));
 
-  downloadXlsx(
+  await downloadXlsx(
     `menu-export-${new Date().toISOString().slice(0, 10)}.xlsx`,
     "Menu Items",
     rows,
@@ -251,7 +251,7 @@ function exportMenu(items: MenuItem[], categories: MenuCategory[]) {
   );
 }
 
-function downloadMenuTemplate() {
+async function downloadMenuTemplate() {
   const samples = [
     {
       "Item Name": "Chicken Wings", "PLU": "ST001", "Description": "Six wings with peri-peri dip",
@@ -272,7 +272,7 @@ function downloadMenuTemplate() {
       "Available": "Yes", "Sort Order": 3, "Barcode": "",
     },
   ];
-  downloadXlsx("menu-import-template.xlsx", "Menu Items", samples, MENU_SHEET_COLUMNS);
+  await downloadXlsx("menu-import-template.xlsx", "Menu Items", samples, MENU_SHEET_COLUMNS);
 }
 
 function createAutoPlu(name: string, used: Set<string>): string {

@@ -387,7 +387,7 @@ async function firstActiveLocationId(): Promise<string | null> {
   return (data as { id: string }[])?.[0]?.id ?? null;
 }
 
-function exportProducts(products: ZraProduct[]) {
+async function exportProducts(products: ZraProduct[]) {
   if (products.length === 0) return;
   const rows = products.map((product) => ({
     "Product Name": product.name,
@@ -405,7 +405,7 @@ function exportProducts(products: ZraProduct[]) {
     "ZRA Status": product.item_status,
   }));
 
-  downloadXlsx(
+  await downloadXlsx(
     `products-export-${new Date().toISOString().slice(0, 10)}.xlsx`,
     "Products",
     rows,
@@ -413,7 +413,7 @@ function exportProducts(products: ZraProduct[]) {
   );
 }
 
-function downloadSampleTemplate() {
+async function downloadSampleTemplate() {
   const samples = [
     { "Product Name": "Coca Cola 500ml", "PLU": "BEV001", "Barcode": "6001234500011", "Department": "Beverages", "VAT Category": "STANDARD_RATED", "Price": 8.0, "Stock": 120, "Cost Price": 5.5, "Reorder Point": 24, "Min Stock": 10, "Max Stock": 300 },
     { "Product Name": "Sunlight Soap 200g", "PLU": "HSH002", "Barcode": "6001234500028", "Department": "Household", "VAT Category": "STANDARD_RATED", "Price": 4.5, "Stock": 80, "Cost Price": 3.0, "Reorder Point": 20, "Min Stock": 10, "Max Stock": 200 },
@@ -421,7 +421,7 @@ function downloadSampleTemplate() {
     { "Product Name": "Exercise Book A4", "PLU": "STN004", "Barcode": "6001234500042", "Department": "Stationery", "VAT Category": "STANDARD_RATED", "Price": 12.0, "Stock": 200, "Cost Price": 7.5, "Reorder Point": 40, "Min Stock": 20, "Max Stock": 500 },
     { "Product Name": "Bread Loaf White", "PLU": "BKR005", "Barcode": "6001234500059", "Department": "Bakery", "VAT Category": "EXEMPT", "Price": 10.0, "Stock": 60, "Cost Price": 6.0, "Reorder Point": 15, "Min Stock": 5, "Max Stock": 120 },
   ];
-  downloadXlsx("product-import-template.xlsx", "Products", samples, PRODUCT_SHEET_COLUMNS);
+  await downloadXlsx("product-import-template.xlsx", "Products", samples, PRODUCT_SHEET_COLUMNS);
 }
 
 function ImportProductsModal({ toasts, onClose, onSaved, onImported }: {
