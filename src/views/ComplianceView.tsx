@@ -22,19 +22,24 @@ export function ComplianceView({ toasts }: { toasts: Toasts }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [invRes, custRes, fisRes, refRes, smRes] = await Promise.all([
-      supabase.from("zra_invoices").select("*").in("sale_status", ["failed", "pending", "payment_pending"]).order("created_at", { ascending: false }).limit(200),
-      supabase.from("zra_customers").select("*").order("created_at", { ascending: false }).limit(200),
-      supabase.from("zra_invoices").select("*").eq("sale_status", "fiscalised").eq("refund", false).order("created_at", { ascending: false }).limit(100),
-      supabase.from("zra_invoices").select("*").eq("kind", "REFUND").order("created_at", { ascending: false }).limit(100),
-      supabase.from("zra_stock_movements").select("*").order("created_at", { ascending: false }).limit(200),
-    ]);
-    setInvoices((invRes.data as ZraInvoice[]) ?? []);
-    setCustomers((custRes.data as ZraCustomer[]) ?? []);
-    setFiscalisedSales((fisRes.data as ZraInvoice[]) ?? []);
-    setRefunds((refRes.data as ZraInvoice[]) ?? []);
-    setStockMovements((smRes.data as ZraStockMovement[]) ?? []);
-    setLoading(false);
+    try {
+      const [invRes, custRes, fisRes, refRes, smRes] = await Promise.all([
+        supabase.from("zra_invoices").select("*").in("sale_status", ["failed", "pending", "payment_pending"]).order("created_at", { ascending: false }).limit(200),
+        supabase.from("zra_customers").select("*").order("created_at", { ascending: false }).limit(200),
+        supabase.from("zra_invoices").select("*").eq("sale_status", "fiscalised").eq("refund", false).order("created_at", { ascending: false }).limit(100),
+        supabase.from("zra_invoices").select("*").eq("kind", "REFUND").order("created_at", { ascending: false }).limit(100),
+        supabase.from("zra_stock_movements").select("*").order("created_at", { ascending: false }).limit(200),
+      ]);
+      setInvoices((invRes.data as ZraInvoice[]) ?? []);
+      setCustomers((custRes.data as ZraCustomer[]) ?? []);
+      setFiscalisedSales((fisRes.data as ZraInvoice[]) ?? []);
+      setRefunds((refRes.data as ZraInvoice[]) ?? []);
+      setStockMovements((smRes.data as ZraStockMovement[]) ?? []);
+    } catch {
+      // Offline: keep cached data
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => { load(); }, [load]);

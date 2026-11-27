@@ -10,6 +10,8 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { usePrinterSettings } from "../hooks/usePrinterSettings";
+import { localInvoices } from "../lib/repo/reports";
+import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 
 export function SalesView({ toasts }: { toasts: Toasts }) {
@@ -23,12 +25,23 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
   const [confirmClear, setConfirmClear] = useState(false);
 
   const load = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { setSales([]); setLoading(false); return; }
     setLoading(true);
-    let q = supabase.from("zra_invoices").select("*").order("created_at", { ascending: false }).limit(200);
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    const { data, error } = await q;
-    if (error) setError(error.message); else setSales((data as ZraInvoice[]) ?? []);
+
+    // Cache-first: always load local data first
+    setSales(await localInvoices(storeId, { locationId }));
     setLoading(false);
+
+    // Background refresh from Supabase if online
+    if (typeof navigator !== "undefined" && navigator.onLine !== false) {
+      try {
+        let q = supabase.from("zra_invoices").select("*").order("created_at", { ascending: false }).limit(200);
+        if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
+        const { data, error } = await q;
+        if (!error && data) setSales((data as ZraInvoice[]) ?? []);
+      } catch (err) { /* ignore background refresh failure */ }
+    }
   };
 
   useEffect(() => { load(); }, [locationId]);

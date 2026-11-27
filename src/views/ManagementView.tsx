@@ -7,6 +7,8 @@ import { useActiveLocation } from "../hooks/useActiveLocation";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { localInvoices, localProducts, localCashTransactions } from "../lib/repo/reports";
+import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 import { ReceiptsReport } from "./ReceiptsReport";
 import { AccountingView } from "./AccountingView";
@@ -50,6 +52,8 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
 
   useEffect(() => {
     (async () => {
+      const storeId = getActiveStoreId();
+      if (!storeId) { setLoading(false); return; }
       setLoading(true);
       let since: Date;
       let until: Date | null = null;
@@ -62,25 +66,38 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
         since = new Date(); since.setDate(since.getDate() - days);
       }
       try {
-        let salesQ = supabase.from("zra_invoices").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false });
-        if (until) salesQ = salesQ.lte("created_at", until.toISOString());
-        if (locFilter) salesQ = salesQ.eq("location_id", locFilter);
-        let cashQ = supabase.from("cash_transactions").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false });
-        if (until) cashQ = cashQ.lte("created_at", until.toISOString());
-        if (locFilter) cashQ = cashQ.eq("location_id", locFilter);
-        const [sRes, pRes, cRes, uRes] = await Promise.all([
-          salesQ,
-          supabase.from("zra_products").select("*").eq("archive", false),
-          cashQ,
-          supabase.from("user_profiles").select("id, full_name, email, role").eq("is_active", true).order("full_name", { ascending: true }),
+        // Cache-first local load
+        const [cachedSales, cachedProd, cachedCash] = await Promise.all([
+          localInvoices(storeId, { since, until, locationId }),
+          localProducts(storeId),
+          localCashTransactions(storeId, { since, until, locationId }),
         ]);
-        setSales((sRes.data as ZraInvoice[]) ?? []);
-        setProducts((pRes.data as ZraProduct[]) ?? []);
-        setCashTx((cRes.data as CashTransaction[]) ?? []);
-        setStaff((uRes.data as { id: string; full_name: string; email: string; role: string }[]) ?? []);
+        setSales(cachedSales);
+        setProducts(cachedProd);
+        setCashTx(cachedCash);
+        setLoading(false);
+
+        // Background refresh if online
+        if (typeof navigator !== "undefined" && navigator.onLine !== false) {
+          let salesQ = supabase.from("zra_invoices").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false });
+          if (until) salesQ = salesQ.lte("created_at", until.toISOString());
+          if (locFilter) salesQ = salesQ.eq("location_id", locFilter);
+          let cashQ = supabase.from("cash_transactions").select("*").gte("created_at", since.toISOString()).order("created_at", { ascending: false });
+          if (until) cashQ = cashQ.lte("created_at", until.toISOString());
+          if (locFilter) cashQ = cashQ.eq("location_id", locFilter);
+          const [sRes, pRes, cRes, uRes] = await Promise.all([
+            salesQ,
+            supabase.from("zra_products").select("*").eq("archive", false),
+            cashQ,
+            supabase.from("user_profiles").select("id, full_name, email, role").eq("is_active", true).order("full_name", { ascending: true }),
+          ]);
+          if (!sRes.error) setSales((sRes.data as ZraInvoice[]) ?? []);
+          if (!pRes.error) setProducts((pRes.data as ZraProduct[]) ?? []);
+          if (!cRes.error) setCashTx((cRes.data as CashTransaction[]) ?? []);
+          if (!uRes.error) setStaff((uRes.data as { id: string; full_name: string; email: string; role: string }[]) ?? []);
+        }
       } catch {
-        // Offline or the server is unreachable: keep whatever is already loaded
-        // instead of leaving the page stuck on a spinner.
+        // Offline
       } finally {
         setLoading(false);
       }
