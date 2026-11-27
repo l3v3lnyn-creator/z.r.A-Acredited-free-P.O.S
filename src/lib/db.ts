@@ -1,0 +1,358 @@
+import Dexie, { type Table } from "dexie";
+import type {
+  ZraProduct,
+  InventoryLocation,
+  MenuCategory,
+  MenuItem,
+  RestaurantTable,
+  ZraInvoice,
+  CashTransaction,
+} from "./types";
+
+export type SyncState = "pending" | "synced" | "failed" | "conflict";
+
+export interface LocalProduct extends ZraProduct {
+  store_id: string;
+}
+
+export interface LocalStockLevel {
+  id?: string;
+  store_id: string;
+  product_id: string;
+  location_id: string;
+  quantity: number;
+  updated_at: string;
+}
+
+export interface LocalLocation extends InventoryLocation {
+  store_id: string;
+}
+
+export interface LocalMenuCategory extends MenuCategory {
+  store_id: string;
+}
+
+export interface LocalMenuItem extends MenuItem {
+  store_id: string;
+}
+
+export interface LocalTable extends RestaurantTable {
+  store_id: string;
+}
+
+export interface LocalCustomer {
+  id: string;
+  store_id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  notes: string | null;
+  balance: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface LocalInvoice extends Partial<Omit<ZraInvoice, "id" | "localid">> {
+  id: string;
+  store_id: string;
+  localid: string;
+  sync_state: SyncState;
+  local_receipt_no?: string | null;
+  receipt_note?: string | null;
+  device_id?: string | null;
+  pos_customer_id?: string | null;
+  customer_name?: string | null;
+  deleted_at?: string | null;
+  updated_at?: string | null;
+  zra_attempts?: number;
+  zra_last_error?: string | null;
+}
+
+export interface LocalCashTransaction extends CashTransaction {
+  store_id: string;
+}
+
+export interface LocalSetting {
+  key: string;
+  store_id: string;
+  value: unknown;
+  updated_at: string;
+}
+
+export interface LocalMember {
+  store_id: string;
+  user_id: string;
+  role: string;
+  is_active: boolean;
+}
+
+// ── Accounting ───────────────────────────────────────────────────────────────
+
+export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
+export type AccountClass =
+  | "current_asset"
+  | "fixed_asset"
+  | "other_asset"
+  | "current_liability"
+  | "long_term_liability"
+  | "equity"
+  | "revenue"
+  | "other_income"
+  | "cost_of_sales"
+  | "operating_expense"
+  | "other_expense";
+
+export interface LocalAccount {
+  id: string;
+  store_id: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  class: AccountClass;
+  description: string | null;
+  is_active: boolean;
+  system: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type JournalSource =
+  | "manual"
+  | "opening"
+  | "sale"
+  | "payment"
+  | "purchase"
+  | "expense"
+  | "payroll"
+  | "adjustment";
+
+export interface LocalJournalEntry {
+  id: string;
+  store_id: string;
+  entry_no: number;
+  date: string;
+  memo: string;
+  reference: string | null;
+  source: JournalSource;
+  source_id: string | null;
+  status: "posted" | "void";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LocalJournalLine {
+  id: string;
+  store_id: string;
+  entry_id: string;
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  debit: number;
+  credit: number;
+  memo: string | null;
+}
+
+export interface LocalEmployee {
+  id: string;
+  store_id: string;
+  employee_no: string;
+  full_name: string;
+  position: string;
+  department: string | null;
+  nrc: string | null;
+  tpin: string | null;
+  napsa_no: string | null;
+  nhima_no: string | null;
+  bank_name: string | null;
+  bank_account: string | null;
+  gross_salary: number;
+  allowances: number;
+  is_active: boolean;
+  start_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PayrollLine {
+  employee_id: string;
+  employee_no: string;
+  full_name: string;
+  gross: number;
+  allowances: number;
+  taxable: number;
+  paye: number;
+  napsa_employee: number;
+  nhima_employee: number;
+  other_deductions: number;
+  total_deductions: number;
+  net: number;
+  napsa_employer: number;
+  nhima_employer: number;
+}
+
+export interface LocalPayrollRun {
+  id: string;
+  store_id: string;
+  period: string; // YYYY-MM
+  pay_date: string;
+  status: "draft" | "posted";
+  lines: PayrollLine[];
+  gross_total: number;
+  deductions_total: number;
+  net_total: number;
+  employer_total: number;
+  journal_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type OutboxEntity =
+  | "invoice"
+  | "payment"
+  | "stock_movement"
+  | "customer"
+  | "product"
+  | "menu_item"
+  | "menu_category"
+  | "table"
+  | "cash_tx";
+
+export interface OutboxOp {
+  op_id: string;
+  store_id: string;
+  entity: OutboxEntity;
+  entity_id: string;
+  op: "insert" | "update" | "delete";
+  payload: Record<string, unknown>;
+  base_updated_at: string | null;
+  depends_on: string[];
+  status: "pending" | "inflight" | "done" | "failed" | "conflict";
+  attempts: number;
+  next_attempt_at: number;
+  last_error: string | null;
+  created_at: number;
+  device_id: string;
+}
+
+export interface MetaRow {
+  key: string;
+  value: unknown;
+}
+
+export interface ConflictRow {
+  id: string;
+  store_id: string;
+  entity: string;
+  entity_id: string;
+  local: unknown;
+  server: unknown;
+  reason: string;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+export interface TombstoneRow {
+  key: string;
+  store_id: string;
+  entity: string;
+  entity_id: string;
+  deleted_at: string;
+}
+
+// NOTE: Dexie reserves the property name `tables`, so the restaurant-table
+// store is exposed as `restaurant_tables` (IndexedDB store name "rtables").
+export class PosDatabase extends Dexie {
+  products!: Table<LocalProduct, string>;
+  stock_levels!: Table<LocalStockLevel, string>;
+  locations!: Table<LocalLocation, string>;
+  menu_categories!: Table<LocalMenuCategory, string>;
+  menu_items!: Table<LocalMenuItem, string>;
+  restaurant_tables!: Table<LocalTable, string>;
+  customers!: Table<LocalCustomer, string>;
+  invoices!: Table<LocalInvoice, string>;
+  cash_transactions!: Table<LocalCashTransaction, string>;
+  settings!: Table<LocalSetting, string>;
+  members!: Table<LocalMember, string>;
+  outbox!: Table<OutboxOp, string>;
+  meta!: Table<MetaRow, string>;
+  conflicts!: Table<ConflictRow, string>;
+  tombstones!: Table<TombstoneRow, string>;
+  accounts!: Table<LocalAccount, string>;
+  journal_entries!: Table<LocalJournalEntry, string>;
+  journal_lines!: Table<LocalJournalLine, string>;
+  employees!: Table<LocalEmployee, string>;
+  payroll_runs!: Table<LocalPayrollRun, string>;
+
+  constructor() {
+    super("lusaka-pos");
+    this.version(1).stores({
+      products: "id, store_id, plu, department, updated_at",
+      stock_levels: "id, store_id, product_id, location_id, [product_id+location_id]",
+      locations: "id, store_id",
+      menu_categories: "id, store_id, sort_order",
+      menu_items: "id, store_id, category_id, sort_order",
+      restaurant_tables: "id, store_id, table_number",
+      customers: "id, store_id, phone, name, updated_at",
+      invoices: "id, localid, store_id, created_at, sync_state, payment_status, [store_id+localid]",
+      cash_transactions: "id, store_id, created_at",
+      settings: "[store_id+key], store_id, key",
+      members: "[store_id+user_id], store_id, user_id",
+      outbox: "op_id, store_id, entity, status, next_attempt_at, created_at",
+      meta: "key",
+      conflicts: "id, store_id, entity, entity_id, resolved_at",
+      tombstones: "key, store_id, entity, entity_id",
+    });
+    this.version(2).stores({
+      accounts: "id, store_id, code, type, class, is_active, [store_id+code]",
+      journal_entries: "id, store_id, date, source, source_id, status, entry_no",
+      journal_lines: "id, store_id, entry_id, account_id, account_code",
+      employees: "id, store_id, employee_no, is_active",
+      payroll_runs: "id, store_id, period, status",
+    });
+  }
+}
+
+export const db = new PosDatabase();
+
+let openPromise: Promise<PosDatabase> | null = null;
+
+export function openDb(): Promise<PosDatabase> {
+  if (!openPromise) {
+    openPromise = (async () => {
+      await db.open();
+      try {
+        if (navigator.storage?.persist) await navigator.storage.persist();
+      } catch {
+        /* not fatal */
+      }
+      return db;
+    })();
+  }
+  return openPromise;
+}
+
+export function newId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export async function getMeta<T>(key: string, fallback: T): Promise<T> {
+  const row = await db.meta.get(key);
+  return row ? (row.value as T) : fallback;
+}
+
+export async function setMeta(key: string, value: unknown): Promise<void> {
+  await db.meta.put({ key, value });
+}
+
+export async function pendingOpCount(storeId: string): Promise<number> {
+  return db.outbox.where({ store_id: storeId }).filter((o) => o.status !== "done").count();
+}

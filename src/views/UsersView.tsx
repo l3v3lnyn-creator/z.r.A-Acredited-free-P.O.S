@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+import { Modal } from "../components/Modal";
+import { Spinner } from "../components/Spinner";
+import { EmptyState } from "../components/EmptyState";
+import type { Toasts } from "../hooks/useToasts";
+import type { Role } from "../hooks/useAuth";
+import {
+  listStoreUsers,
+  createStoreUser,
+  addExistingUserToStore,
+  updateStoreUser,
+  removeStoreUser,
+  type StoreUser,
+} from "../lib/storeUsers";
+
+type UserRow = StoreUser;
+
+const ROLE_LABELS: Record<Role, string> = {
+  admin: "Admin",
+  manager: "Manager",
+  cashier: "Cashier",
+  viewer: "Viewer",
+};
+
+const ROLE_COLORS: Record<Role, string> = {
+  admin: "bg-rose-100 text-rose-700",
+  manager: "bg-blue-100 text-blue-700",
+  cashier: "bg-emerald-100 text-emerald-700",
+  viewer: "bg-ink-100 text-ink-600",
+};
+
+const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/user-management`;
+async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token ?? import.meta.env.VITE_SUPABASE_ANON_KEY;
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+    apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+    ...extra,
+  };
+}
+
+export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string }) {
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState<UserRow | null>(null);
+  const [resetting, setResetting] = useState<UserRow | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const rows = await listStoreUsers(storeId);
+      setUsers(rows);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to load users");
+    } finally {
+      setLoading(false);
+    }
+  }, [storeId, toasts.error]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center text-ink-400">
+        <Spinner size={26} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 sm:p-6">
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-5 flex items-end justify-between gap-3">
+          <div>
+            <p className="eyebrow">Team · Access</p>
+            <h2 className="mt-1 font-display text-2xl font-bold tracking-[-0.035em] text-ink-900">User management</h2>
+            <p className="mt-1 text-sm text-ink-500">Add staff accounts with individual passwords and role-based access.</p>
+          </div>
+          <button className="btn-primary" onClick={() => setShowAdd(true)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+            Add user
+          </button>
+        </div>
+
+        {users.length === 0 ? (
+          <EmptyState title="No users yet" description="Add your first staff member to get started." action={<button className="btn-primary" onClick={() => setShowAdd(true)}>Add user</button>} />
+        ) : (
+          <div className="card overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="border-b border-ink-200/70 bg-[#f8f6f1] text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Name</th>
+                  <th className="px-4 py-2.5 font-medium">Email</th>
+                  <th className="px-4 py-2.5 font-medium">Role</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-100">
+                {users.map((u) => (
+                  <tr key={u.id} className="hover:bg-ink-50/50">
+                    <td className="px-4 py-3 font-medium text-ink-900">{u.full_name || "—"}</td>
+                    <td className="px-4 py-3 text-ink-600">{u.email}</td>
+                    <td className="px-4 py-3"><span className={`chip ${ROLE_COLORS[u.role]}`}>{ROLE_LABELS[u.role]}</span></td>
+                    <td className="px-4 py-3">
+                      {u.is_active ? (
+                        <span className="chip bg-emerald-50 text-emerald-600">Active</span>
+                      ) : (
+                        <span className="chip bg-ink-100 text-ink-500">Inactive</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1">
+                        <button onClick={() => setEditing(u)} className="rounded-md p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700" title="Edit">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                        </button>
+                        <button onClick={() => setResetting(u)} className="rounded-md p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700" title="Reset password">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (u.role === "admin" && users.filter((x) => x.role === "admin" && x.is_active).length <= 1) {
+                              toasts.error("This store needs at least one active administrator");
+                              return;
+                            }
+                            if (!window.confirm(`Remove ${u.full_name || u.email} from this store?`)) return;
+                            try {
+                              await removeStoreUser(storeId, u.id);
+                              toasts.success("User removed from this store");
+                              load();
+                            } catch (err) {
+                              toasts.error(err instanceof Error ? err.message : "Failed to remove user");
+                            }
+                          }}
+                          className="rounded-md p-1.5 text-ink-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="Remove from store"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {showAdd && <AddUserModal storeId={storeId} onClose={() => setShowAdd(false)} onDone={load} toasts={toasts} />}
+        {editing && <EditUserModal storeId={storeId} user={editing} onClose={() => setEditing(null)} onDone={load} toasts={toasts} />}
+        {resetting && <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} toasts={toasts} />}
+      </div>
+    </div>
+  );
+}
+
+function AddUserModal({ storeId, onClose, onDone, toasts }: { storeId: string; onClose: () => void; onDone: () => void; toasts: Toasts }) {
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<Role>("cashier");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await createStoreUser({ storeId, email, password, fullName, role });
+      toasts.success("User created");
+      onDone();
+      onClose();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      // The email already has a login: attach that account to this store
+      // instead of failing, so one person can work across several stores.
+      if (/already (registered|exists)|user already/i.test(message)) {
+        try {
+          await addExistingUserToStore({ storeId, email, role });
+          toasts.success("Existing account added to this store");
+          onDone();
+          onClose();
+          return;
+        } catch (attachErr) {
+          toasts.error(attachErr instanceof Error ? attachErr.message : "Failed to add user");
+          return;
+        }
+      }
+      toasts.error(message || "Failed to create user");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Add new user" size="sm">
+      <form onSubmit={submit} className="space-y-3">
+        <div><label className="label">Full name</label><input className="input" value={fullName} onChange={(e) => setFullName(e.target.value)} required autoFocus /></div>
+        <div><label className="label">Email</label><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
+        <div><label className="label">Password</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} /></div>
+        <div>
+          <label className="label">Role</label>
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            <option value="admin">Admin — full access including settings and user management</option>
+            <option value="manager">Manager — products, inventory, sales, dashboard</option>
+            <option value="cashier">Cashier — register and sales</option>
+            <option value="viewer">Viewer — dashboard only (read-only)</option>
+          </select>
+        </div>
+        <p className="rounded-lg bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-500">
+          Already have a login? Enter that email and they are added to this store with the role you pick — the password above is only used for brand-new accounts.
+        </p>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Create user</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditUserModal({ storeId, user, onClose, onDone, toasts }: { storeId: string; user: UserRow; onClose: () => void; onDone: () => void; toasts: Toasts }) {
+  const [fullName, setFullName] = useState(user.full_name);
+  const [role, setRole] = useState<Role>(user.role);
+  const [isActive, setIsActive] = useState(user.is_active);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await updateStoreUser({ storeId, userId: user.id, fullName, role, isActive });
+      toasts.success("User updated");
+      onDone();
+      onClose();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to update user");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title={`Edit ${user.full_name || user.email}`} size="sm">
+      <form onSubmit={submit} className="space-y-3">
+        <div><label className="label">Full name</label><input className="input" value={fullName} onChange={(e) => setFullName(e.target.value)} required /></div>
+        <div>
+          <label className="label">Role</label>
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            <option value="admin">Admin</option>
+            <option value="manager">Manager</option>
+            <option value="cashier">Cashier</option>
+            <option value="viewer">Viewer</option>
+          </select>
+        </div>
+        <div className="flex items-center gap-2">
+          <input id="active" type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+          <label htmlFor="active" className="text-sm text-ink-700">Account active</label>
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Save changes</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ResetPasswordModal({ user, onClose, toasts }: { user: UserRow; onClose: () => void; toasts: Toasts }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch(`${fnUrl}?action=reset-password`, {
+        method: "POST",
+        headers: await authHeaders(),
+        body: JSON.stringify({ id: user.id, password }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Failed to reset password");
+      toasts.success("Password reset");
+      onClose();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to reset password");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title={`Reset password — ${user.full_name || user.email}`} size="sm">
+      <form onSubmit={submit} className="space-y-3">
+        <p className="text-sm text-ink-500">Set a new password for <span className="font-medium text-ink-700">{user.email}</span>. They will need to sign in with this new password.</p>
+        <div><label className="label">New password</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} autoFocus /></div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Reset password</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

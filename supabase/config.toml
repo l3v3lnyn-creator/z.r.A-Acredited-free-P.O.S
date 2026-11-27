@@ -1,0 +1,8 @@
+[functions.zra-proxy]
+verify_jwt = false
+
+[functions.mobile-money]
+verify_jwt = false
+
+[functions.user-management]
+verify_jwt = false

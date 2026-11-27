@@ -1,0 +1,783 @@
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "../lib/supabase";
+import { db } from "../lib/db";
+import type { InvoiceLine, ZraInvoice, ZraProduct } from "../lib/types";
+import { formatMoney, lineNet, lineTax, lineTaxable, genLocalId, vatLabel } from "../lib/money";
+import { fiscaliseInvoice, mapFiscalResponse, getSaleDetails, buildZraReceiptUrl } from "../lib/zra";
+import { requestPayment, pollPaymentStatus, confirmPayment, cancelPayment, getMmConfig, type MmProvider } from "../lib/mobileMoney";
+import { getActiveStoreId } from "../lib/activeStore";
+import { createSale, type PaymentMethod } from "../lib/repo/invoices";
+import { createCustomer } from "../lib/repo/customers";
+import { flushOutbox } from "../lib/sync/engine";
+import { useProducts } from "../hooks/useProducts";
+import { useActiveLocation } from "../hooks/useActiveLocation";
+import { useZraSettings } from "../hooks/useZraSettings";
+import { useCustomers } from "../hooks/useCustomers";
+import { useSync } from "../hooks/useSync";
+import { Modal } from "../components/Modal";
+import { Spinner } from "../components/Spinner";
+import { EmptyState } from "../components/EmptyState";
+import { handleImageError } from "../lib/images";
+import { ReceiptModal, type ReceiptData, type TaxSummaryEntry } from "../components/ReceiptModal";
+import type { Toasts } from "../hooks/useToasts";
+
+interface CartLine { product: ZraProduct; qty: number; }
+
+export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierName: string }) {
+  const { locationId } = useActiveLocation();
+  const { products, loading, error, reload } = useProducts(locationId);
+  const { settings: zraSettings, loading: zraSettingsLoading } = useZraSettings();
+  const [query, setQuery] = useState("");
+  const [cart, setCart] = useState<CartLine[]>(() => {
+    try {
+      const saved = sessionStorage.getItem("pos-cart");
+      return saved ? JSON.parse(saved) as CartLine[] : [];
+    } catch { return []; }
+  });
+  const [dept, setDept] = useState("all");
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+
+  useEffect(() => {
+    try { sessionStorage.setItem("pos-cart", JSON.stringify(cart)); } catch { /* ignore */ }
+  }, [cart]);
+
+  const departments = useMemo(() => {
+    const s = new Set<string>();
+    products.forEach((p) => p.department && s.add(p.department));
+    return ["all", ...Array.from(s).sort()];
+  }, [products]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return products.filter((p) => {
+      if (dept !== "all" && p.department !== dept) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || p.plu.toLowerCase().includes(q) || (p.bar_code && p.bar_code.toLowerCase().includes(q));
+    });
+  }, [products, query, dept]);
+
+  const totals = useMemo(() => computeTotals(cart), [cart]);
+
+  const addToCart = (p: ZraProduct) => setCart((c) => {
+    const i = c.findIndex((l) => l.product.id === p.id);
+    if (i >= 0) { const next = [...c]; next[i] = { ...next[i], qty: next[i].qty + 1 }; return next; }
+    return [...c, { product: p, qty: 1 }];
+  });
+  const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
+  const clearCart = () => setCart([]);
+
+  const completeSale = async (
+    paymentMethod: string,
+    _tendered: number,
+    mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean },
+    credit?: { customerId: string; customerName: string; deposit: number },
+  ) => {
+    if (cart.length === 0) return;
+
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store. Sign in again."); return; }
+
+    const lines: InvoiceLine[] = cart.map((l) => ({
+      plu: l.product.plu, qty: l.qty, description: l.product.name,
+      lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
+      discountPercent: 0, recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
+      newQty: Math.max(0, l.product.stock_quantity - l.qty),
+    }));
+
+    const zraEnabled = zraSettings.enabled;
+    const tpinVal = zraEnabled ? zraSettings.tpin : "";
+    const branchId = zraEnabled ? zraSettings.branchId : "";
+    const sandbox = zraEnabled && zraSettings.environment === "sandbox";
+    const paymentTypeCode = paymentMethod === "mobile_money" ? "06" : paymentMethod === "card" ? "05" : "01";
+    const isMobileMoney = paymentMethod === "mobile_money" && !!mmRef;
+
+    // ── Mobile money is online-only: confirmation needs the provider API.
+    if (isMobileMoney && mmRef) {
+      const localid = genLocalId();
+      const { data: saleRows, error: insErr } = await supabase.rpc("record_sale", {
+        p_invoice: {
+          localid, tpin: tpinVal, user_name: cashierName, lines, refund: false, processed: false,
+          sale_status: "payment_pending",
+          kind: "NORMAL", sales_type: "N",
+          tot_item_cnt: cart.reduce((s, l) => s + l.qty, 0),
+          tot_taxbl_amt: Number(totals.taxable.toFixed(2)),
+          tot_tax_amt: Number(totals.tax.toFixed(2)),
+          tot_amt: Number(totals.gross.toFixed(2)),
+          location_id: locationId && locationId !== "all" ? locationId : null,
+          payment_status: "paid",
+          balance_due: 0,
+        },
+        p_decrement_stock: false,
+      });
+
+      const inserted = Array.isArray(saleRows) ? saleRows[0] : saleRows;
+      if (insErr || !inserted) { toasts.error(`Failed to record sale: ${insErr?.message ?? "unknown"}`); return; }
+      const invoiceId = (inserted as { invoice_id: string }).invoice_id;
+      let localRcptNo = (inserted as { rcpt_no: number | null }).rcpt_no ?? null;
+
+      if (mmRef.manual) {
+        toasts.info("Waiting for cashier to confirm manual payment…");
+        const outcome = await waitForManualConfirmation(mmRef.reference);
+        if (outcome !== "success") {
+          await supabase.from("zra_invoices").update({ sale_status: "payment_pending" }).eq("id", invoiceId);
+          setCheckoutOpen(false);
+          if (outcome === "timeout") toasts.error("Payment not confirmed yet. Sale held for reconciliation.");
+          else toasts.error("Payment cancelled. Sale held for reconciliation.");
+          return;
+        }
+      } else {
+        toasts.info("Waiting for customer to confirm on their phone…");
+        const outcome = await waitForMmConfirmation(mmRef.reference);
+        if (outcome !== "success") {
+          await supabase.from("zra_invoices").update({ sale_status: "payment_pending" }).eq("id", invoiceId);
+          setCheckoutOpen(false);
+          if (outcome === "timeout") toasts.error("Payment not confirmed yet. Sale held for reconciliation.");
+          else toasts.error("Payment failed. Sale held for reconciliation.");
+          return;
+        }
+      }
+
+      const { error: stockErr } = await supabase.rpc("apply_sale_stock", { p_invoice_id: invoiceId });
+      if (stockErr) toasts.error(`Payment received, but stock update failed: ${stockErr.message}`);
+      if (zraEnabled) {
+        await supabase.from("zra_invoices").update({ sale_status: "pending" }).eq("id", invoiceId);
+      } else {
+        const { data: localSale } = await supabase
+          .from("zra_invoices")
+          .update({ sale_status: "not_required" })
+          .eq("id", invoiceId)
+          .select("rcpt_no")
+          .maybeSingle();
+        localRcptNo = (localSale as { rcpt_no?: number | null } | null)?.rcpt_no ?? localRcptNo;
+      }
+
+      let mapped: Partial<ZraInvoice> = {};
+      let fiscalised = false;
+      let fiscalOk = false;
+      let fiscalError: string | undefined;
+
+      if (zraEnabled) {
+        const result = await fiscaliseInvoice({ localid, user: cashierName, lines, payment_type_code: paymentTypeCode });
+        fiscalOk = result.ok;
+        fiscalError = result.error;
+        mapped = mapFiscalResponse(result.data);
+        const fiscalStatus = result.ok ? (mapped.sale_status ?? "fiscalised") : "failed";
+        fiscalised = fiscalStatus === "fiscalised";
+        await supabase.from("zra_invoices").update({ ...mapped, sale_status: fiscalStatus }).eq("id", invoiceId);
+      } else {
+        await supabase.from("zra_invoices").update({ sale_status: "not_required" }).eq("id", invoiceId);
+      }
+
+      setCheckoutOpen(false);
+      if (!zraEnabled) toasts.success("Sale completed. Receipt issued locally (ZRA compliance off).");
+      else if (fiscalised) toasts.success("Sale completed and fiscalised with ZRA");
+      else if (fiscalOk) toasts.info("Sale completed. ZRA fiscal receipt is still pending.");
+      else toasts.error(`Sale recorded, ZRA pending: ${fiscalError ?? "unknown"}`);
+
+      setReceipt({
+        invoiceId,
+        lines: cart.map((l) => ({
+          description: l.product.name,
+          qty: l.qty,
+          unitPrice: Number(l.product.selling_incl.toFixed(2)),
+          lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
+          vat: l.product.vat_cat,
+        })),
+        subtotal: Number(totals.gross.toFixed(2)),
+        taxable: Number(totals.taxable.toFixed(2)),
+        tax: Number(totals.tax.toFixed(2)),
+        total: Number(totals.gross.toFixed(2)),
+        paymentMethod,
+        tendered: 0,
+        change: 0,
+        tpin: tpinVal,
+        rcptNo: zraEnabled ? mapped.rcpt_no ?? null : localRcptNo,
+        sdcId: mapped.sdc_id ?? null,
+        mrcNo: mapped.mrc_no ?? null,
+        intrlData: mapped.intrl_data ?? null,
+        rcptSign: mapped.rcpt_sign ?? null,
+        resultDt: mapped.result_dt ?? null,
+        fiscalised,
+        zraEnabled,
+        createdAt: new Date().toISOString(),
+        receiptUrl: mapped.receipt_url ?? (mapped.rcpt_sign && tpinVal && branchId ? buildZraReceiptUrl(tpinVal, branchId, mapped.rcpt_sign, sandbox) : null),
+        serialNumber: mapped.serial_number ?? null,
+        salesTaxSummary: Array.isArray(mapped.sales_tax_summary) ? (mapped.sales_tax_summary as TaxSummaryEntry[]) : null,
+        saleNumber: mapped.sale_number ?? null,
+        cashierName,
+      });
+
+      clearCart();
+      reload();
+      if (zraEnabled && fiscalOk) fetchSaleDetailsForReceipt(invoiceId, tpinVal, branchId, sandbox);
+      return;
+    }
+
+    // ── Local-first path: cash, card and credit never wait for the network.
+    const result = await createSale({
+      storeId,
+      cashierName,
+      lines: cart.map((l) => ({
+        productId: l.product.id,
+        plu: l.product.plu,
+        name: l.product.name,
+        qty: l.qty,
+        unitPrice: Number(l.product.selling_incl),
+        vatCat: l.product.vat_cat,
+        lineTotal: lineNet(l.product.selling_incl, l.qty),
+      })),
+      totals,
+      paymentMethod: (paymentMethod === "credit" ? "credit" : paymentMethod === "card" ? "card" : "cash") as PaymentMethod,
+      tendered: _tendered,
+      zraEnabled,
+      locationId: locationId && locationId !== "all" ? locationId : null,
+      customerId: credit?.customerId ?? null,
+      customerName: credit?.customerName ?? undefined,
+      deposit: credit?.deposit ?? 0,
+    });
+
+    let mapped: Partial<ZraInvoice> = {};
+    let fiscalOk = false;
+    let fiscalised = false;
+    let fiscalError: string | undefined;
+    let synced = false;
+
+    if (!result.offline) {
+      // Never let the network hold the cashier hostage: the sale is already
+      // stored locally, so give the push a short window and let the background
+      // sync engine finish (and fiscalise) afterwards.
+      try {
+        await Promise.race([
+          flushOutbox(storeId),
+          new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+        ]);
+      } catch {
+        /* the engine retries in the background */
+      }
+      const row = await db.invoices.get(result.invoice.id);
+      synced = row?.sync_state === "synced";
+
+      if (zraEnabled && synced) {
+        const fiscal = await fiscaliseInvoice({
+          localid: result.invoice.localid,
+          user: cashierName,
+          lines,
+          payment_type_code: paymentTypeCode,
+        });
+        fiscalOk = fiscal.ok;
+        fiscalError = fiscal.error;
+        mapped = mapFiscalResponse(fiscal.data);
+        const saleStatus = fiscal.ok ? (mapped.sale_status ?? "fiscalised") : "pending";
+        fiscalised = saleStatus === "fiscalised";
+
+        if (fiscal.ok) {
+          await supabase.from("zra_invoices").update({ ...mapped, sale_status: saleStatus }).eq("id", result.invoice.id);
+          await db.invoices.update(result.invoice.id, { ...mapped, sale_status: saleStatus } as never);
+        }
+      }
+    }
+
+    const reorderAlerts: string[] = [];
+    for (const l of cart) {
+      const newQty = Math.max(0, l.product.stock_quantity - l.qty);
+      const reorderPoint = Number(l.product.reorder_point) || 0;
+      if (reorderPoint > 0 && newQty <= reorderPoint) {
+        reorderAlerts.push(`${l.product.name} is now at ${newQty.toFixed(0)} (reorder at ${reorderPoint})`);
+      }
+    }
+
+    setCheckoutOpen(false);
+
+    if (result.offline || !synced) {
+      toasts.success(
+        paymentMethod === "credit" && result.balanceDue > 0
+          ? `Credit sale saved on this device — ${formatMoney(result.balanceDue)} due from ${credit?.customerName ?? "customer"}. It will sync automatically.`
+          : `Sale saved on this device — receipt ${result.localReceiptNo}. It will sync automatically.`,
+      );
+    } else if (paymentMethod === "credit") {
+      toasts.success(
+        result.balanceDue > 0
+          ? `Credit sale saved. ${formatMoney(result.balanceDue)} due from ${credit?.customerName ?? "customer"}.`
+          : "Sale completed and settled in full.",
+      );
+    } else if (!zraEnabled) {
+      toasts.success("Sale completed. Receipt issued locally (ZRA compliance off).");
+    } else if (fiscalised) {
+      toasts.success("Sale completed and fiscalised with ZRA");
+    } else if (fiscalOk) {
+      toasts.info("Sale completed. ZRA fiscal receipt is still pending.");
+    } else {
+      toasts.error(`Sale recorded, ZRA pending: ${fiscalError ?? "will retry automatically"}`);
+    }
+
+    if (reorderAlerts.length > 0) {
+      const summary = reorderAlerts.length === 1
+        ? reorderAlerts[0]
+        : `${reorderAlerts.length} items need reordering: ${reorderAlerts.join("; ")}`;
+      toasts.info(`Reorder alert — ${summary}`);
+    }
+
+    setReceipt({
+      invoiceId: result.invoice.id,
+      lines: cart.map((l) => ({
+        description: l.product.name,
+        qty: l.qty,
+        unitPrice: Number(l.product.selling_incl.toFixed(2)),
+        lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
+        vat: l.product.vat_cat,
+      })),
+      subtotal: Number(totals.gross.toFixed(2)),
+      taxable: Number(totals.taxable.toFixed(2)),
+      tax: Number(totals.tax.toFixed(2)),
+      total: Number(totals.gross.toFixed(2)),
+      paymentMethod,
+      tendered: paymentMethod === "cash" ? _tendered : 0,
+      change: paymentMethod === "cash" ? Math.max(0, _tendered - totals.gross) : 0,
+      tpin: tpinVal,
+      rcptNo: zraEnabled ? mapped.rcpt_no ?? null : null,
+      localReceiptNo: zraEnabled ? null : result.localReceiptNo,
+      sdcId: mapped.sdc_id ?? null,
+      mrcNo: mapped.mrc_no ?? null,
+      intrlData: mapped.intrl_data ?? null,
+      rcptSign: mapped.rcpt_sign ?? null,
+      resultDt: mapped.result_dt ?? null,
+      fiscalised,
+      zraEnabled,
+      createdAt: new Date().toISOString(),
+      receiptUrl: mapped.receipt_url ?? (mapped.rcpt_sign && tpinVal && branchId ? buildZraReceiptUrl(tpinVal, branchId, mapped.rcpt_sign, sandbox) : null),
+      serialNumber: mapped.serial_number ?? null,
+      salesTaxSummary: Array.isArray(mapped.sales_tax_summary) ? (mapped.sales_tax_summary as TaxSummaryEntry[]) : null,
+      saleNumber: mapped.sale_number ?? null,
+      cashierName,
+      customerName: credit?.customerName ?? undefined,
+      balanceDue: result.balanceDue,
+      syncPending: !synced,
+    });
+
+    clearCart();
+    reload();
+
+    if (zraEnabled && fiscalOk) {
+      fetchSaleDetailsForReceipt(result.invoice.id, tpinVal, branchId, sandbox);
+    }
+  };
+
+  const fetchSaleDetailsForReceipt = async (invoiceId: string, tpin: string, branchId: string, sandbox: boolean) => {
+    const details = await getSaleDetails(invoiceId);
+    if (!details.ok) return;
+
+    let receiptUrl = details.receipt_url ?? null;
+    if (!receiptUrl && details.receipt_signature && tpin && branchId) {
+      receiptUrl = buildZraReceiptUrl(tpin, branchId, details.receipt_signature, sandbox);
+    }
+
+    setReceipt((prev) => prev ? {
+      ...prev,
+      receiptUrl,
+      serialNumber: details.serial_number ?? null,
+      salesTaxSummary: Array.isArray(details.sales_tax_summary) ? (details.sales_tax_summary as TaxSummaryEntry[]) : null,
+      saleNumber: details.sale_number ?? null,
+    } : prev);
+  };
+
+  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (error) return <EmptyState title="Could not load products" description={error} action={<button className="btn-primary" onClick={reload}>Retry</button>} />;
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden md:flex-row">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="page-toolbar gap-2">
+          <div className="relative flex-1 min-w-[160px]">
+            <svg className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+            <input
+              className="input pl-9"
+              placeholder="Search name, PLU or barcode…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                const term = query.trim().toLowerCase();
+                if (!term) return;
+                const exact = products.find((p) =>
+                  p.plu.toLowerCase() === term || (p.bar_code && p.bar_code.toLowerCase() === term),
+                );
+                if (exact) {
+                  addToCart(exact);
+                  setQuery("");
+                }
+              }}
+              autoFocus
+            />
+          </div>
+          <select className="input max-w-[160px] sm:max-w-[180px]" value={dept} onChange={(e) => setDept(e.target.value)}>
+            {departments.map((d) => <option key={d} value={d}>{d === "all" ? "All departments" : d}</option>)}
+          </select>
+        </div>
+        {!zraSettingsLoading && !zraSettings.enabled && (
+          <div className="mx-3 mt-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-600">
+            <span className="font-semibold text-ink-800">ZRA compliance is off.</span> Receipts are recorded locally and are not submitted to ZRA.
+          </div>
+        )}
+        {!zraSettingsLoading && zraSettings.enabled && !zraSettings.ready && (
+          <div className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+            <span className="font-semibold">ZRA is enabled but not configured.</span> Sales will be recorded, but fiscalisation will fail until the TPIN and provider key are added in Settings.
+          </div>
+        )}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+          {filtered.length === 0 ? (
+            <EmptyState title="No products match" description={query ? "Try a different search term." : "Add products in the Products tab."} />
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filtered.map((p) => (
+                <button key={p.id} onClick={() => addToCart(p)} disabled={p.stock_quantity <= 0}
+                  className="card group flex flex-col gap-2 p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-card-xl disabled:cursor-not-allowed disabled:opacity-50 sm:p-3">
+                  <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-ink-50 ring-1 ring-inset ring-ink-200/60">
+                    {p.image_url ? <img src={p.image_url} alt={p.name} onError={handleImageError} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" /> : <div className="flex h-full w-full items-center justify-center text-ink-300"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="M3 8v8l9 5 9-5V8" /><path d="M12 13v8" /></svg></div>}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-ink-900 sm:text-sm">{p.name}</p>
+                    <p className="text-[10px] text-ink-400 sm:text-xs">PLU {p.plu} · {p.stock_quantity.toFixed(0)} in stock</p>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-brand-700 sm:text-sm">{formatMoney(p.selling_incl)}</span>
+                    {p.stock_quantity <= 0 ? <span className="chip bg-rose-100 text-rose-700">Out</span> : <span className="chip bg-brand-100 text-brand-700 opacity-0 transition group-hover:opacity-100">Add</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <aside className="flex max-h-[45vh] flex-col border-t border-ink-200/70 bg-white md:max-h-none md:w-[360px] md:border-l md:border-t-0">
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-ink-200/70 px-4 py-3">
+          <h2 className="font-display text-sm font-bold text-ink-900">Current sale<span className="ml-2 font-sans text-xs font-medium text-ink-400">({cart.length})</span></h2>
+          {cart.length > 0 && <button className="btn-ghost text-xs text-rose-600" onClick={clearCart}>Clear</button>}
+        </div>
+        <div className="flex-1 overflow-y-auto">
+          {cart.length === 0 ? (
+            <EmptyState title="Cart is empty" description="Tap a product to add it." icon={<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13 5.4 5M7 13l-2 6h12" /><circle cx="9" cy="20" r="1.5" /><circle cx="17" cy="20" r="1.5" /></svg>} />
+          ) : (
+            <ul className="divide-y divide-ink-100">
+              {cart.map((l) => (
+                <li key={l.product.id} className="flex items-center gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
+                  <div className="h-11 w-11 flex-shrink-0 overflow-hidden rounded-lg bg-ink-50 ring-1 ring-inset ring-ink-200/60">
+                    {l.product.image_url ? <img src={l.product.image_url} alt={l.product.name} onError={handleImageError} className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-ink-300"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="M3 8v8l9 5 9-5V8" /><path d="M12 13v8" /></svg></div>}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-ink-900">{l.product.name}</p>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-none text-ink-400">
+                      <span className="flex-shrink-0 tabular-nums">{formatMoney(l.product.selling_incl)}</span>
+                      <span className="h-0.5 w-0.5 flex-shrink-0 rounded-full bg-ink-300" />
+                      <span className="truncate">{vatLabel(l.product.vat_cat)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-lg border border-ink-200">
+                    <button onClick={() => setQty(l.product.id, l.qty - 1)} className="px-2 py-1 text-ink-500 hover:bg-ink-100 rounded-l-lg" aria-label={`Decrease ${l.product.name}`}>−</button>
+                    <input
+                      type="number"
+                      min={1}
+                      value={l.qty}
+                      onChange={(e) => {
+                        const n = parseInt(e.target.value, 10);
+                        setQty(l.product.id, Number.isFinite(n) && n > 0 ? n : 1);
+                      }}
+                      onFocus={(e) => e.target.select()}
+                      className="w-10 border-0 bg-transparent p-0 text-center text-sm font-semibold text-ink-900 outline-none focus:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      aria-label={`Quantity for ${l.product.name}`}
+                    />
+                    <button onClick={() => setQty(l.product.id, l.qty + 1)} className="px-2 py-1 text-ink-500 hover:bg-ink-100 rounded-r-lg" aria-label={`Increase ${l.product.name}`}>+</button>
+                  </div>
+                  <div className="w-16 text-right text-sm font-semibold text-ink-900 sm:w-20">{formatMoney(lineNet(l.product.selling_incl, l.qty))}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="flex-shrink-0 border-t border-ink-200/70 bg-[#fbf9f4] p-3 sm:p-4">
+          <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-500">Subtotal (incl. VAT)</span><span className="text-xs font-medium text-ink-700">{formatMoney(totals.gross)}</span></div>
+          <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">Taxable</span><span className="text-xs text-ink-500">{formatMoney(totals.taxable)}</span></div>
+          <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">VAT</span><span className="text-xs text-ink-500">{formatMoney(totals.tax)}</span></div>
+          <div className="my-2 border-t border-dashed border-ink-200 sm:my-3" />
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-ink-700">Total</span>
+            <span className="font-display text-xl font-bold tracking-[-0.03em] text-ink-900">{formatMoney(totals.gross)}</span>
+          </div>
+          <button className="btn-primary mt-3 w-full py-3 text-base sm:mt-4" disabled={cart.length === 0} onClick={() => setCheckoutOpen(true)}>
+            Charge {formatMoney(totals.gross)}
+          </button>
+        </div>
+      </aside>
+
+      <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} total={totals.gross} onComplete={completeSale} />
+      {receipt && <ReceiptModal data={receipt} onClose={() => setReceipt(null)} />}
+    </div>
+  );
+}
+
+function computeTotals(cart: CartLine[]) {
+  let gross = 0, taxable = 0, tax = 0;
+  for (const l of cart) {
+    gross += lineNet(l.product.selling_incl, l.qty);
+    taxable += lineTaxable(l.product.selling_incl, l.qty, l.product.vat_cat);
+    tax += lineTax(l.product.selling_incl, l.qty, l.product.vat_cat);
+  }
+  return { gross, taxable, tax };
+}
+
+async function getTpin(): Promise<string | null> {
+  const { data } = await supabase.from("zra_public_config").select("tpin").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data as { tpin?: string } | null)?.tpin ?? null;
+}
+
+type PaymentWaitOutcome = "success" | "failed" | "timeout";
+
+async function waitForMmConfirmation(reference: string): Promise<PaymentWaitOutcome> {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const status = await pollPaymentStatus(reference);
+    if (!status) continue;
+    if (status.status === "success") return "success";
+    if (status.status === "failed" || status.status === "cancelled" || status.status === "timedout") return "failed";
+  }
+  return "timeout";
+}
+
+async function waitForManualConfirmation(reference: string): Promise<PaymentWaitOutcome> {
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const status = await pollPaymentStatus(reference);
+    if (!status) continue;
+    if (status.status === "success") return "success";
+    if (status.status === "cancelled" || status.status === "failed" || status.status === "timedout") return "failed";
+  }
+  return "timeout";
+}
+
+type CheckoutState = "form" | "saving" | "pushing" | "waiting" | "done";
+
+function CheckoutModal({
+  open, onClose, total, onComplete,
+}: {
+  open: boolean; onClose: () => void; total: number;
+  onComplete: (method: string, tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }) => Promise<void>;
+}) {
+  const [method, setMethod] = useState("cash");
+  const [tendered, setTendered] = useState("");
+  const [provider, setProvider] = useState<MmProvider>("mtn");
+  const [msisdn, setMsisdn] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<CheckoutState>("form");
+  const [manualMode, setManualMode] = useState<boolean | null>(null);
+  const [businessMsisdn, setBusinessMsisdn] = useState<string | null>(null);
+  const [pendingRef, setPendingRef] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMethod("cash"); setTendered(total.toFixed(2)); setMsisdn(""); setError(null); setState("form");
+      setManualMode(null); setBusinessMsisdn(null); setPendingRef(null);
+      getMmConfig().then((cfg) => {
+        if (cfg) setManualMode(cfg.manual_mode);
+      }).catch(() => setManualMode(true));
+    }
+  }, [open, total]);
+
+  const change = (() => {
+    const t = parseFloat(tendered) || 0;
+    return t > total ? t - total : 0;
+  })();
+
+  const quickCash = [total, Math.ceil(total / 10) * 10, Math.ceil(total / 50) * 50, Math.ceil(total / 100) * 100];
+
+  const submit = async () => {
+    if (method === "mobile_money") {
+      if (!msisdn.trim()) { setError("Enter the customer's phone number"); return; }
+      setError(null);
+      setState("pushing");
+      try {
+        const reference = crypto.randomUUID();
+        const result = await requestPayment({ provider, msisdn, amount: total, reference });
+        if (!result.ok) {
+          setState("form");
+          setError(result.error ?? "Failed to send payment request");
+          return;
+        }
+        if (result.manual) {
+          setBusinessMsisdn(result.business_msisdn ?? null);
+          setPendingRef(result.reference ?? reference);
+        }
+        setState("waiting");
+        await onComplete("mobile_money", total, { provider, msisdn, reference: result.reference ?? reference, manual: result.manual ?? false });
+      } catch (err) {
+        setState("form");
+        setError(err instanceof Error ? err.message : "Could not complete the sale");
+      }
+      return;
+    }
+
+    setError(null);
+    setState("saving");
+    try {
+      await onComplete(method, parseFloat(tendered) || total);
+      setState("form");
+    } catch (err) {
+      setState("form");
+      setError(err instanceof Error ? err.message : "Could not complete the sale");
+    }
+  };
+
+  const handleManualConfirm = async () => {
+    if (!pendingRef) return;
+    const res = await confirmPayment(pendingRef);
+    if (!res.ok) setError(res.error ?? "Failed to confirm payment");
+  };
+
+  const handleManualCancel = async () => {
+    if (!pendingRef) return;
+    await cancelPayment(pendingRef);
+    onClose();
+  };
+
+  const isBusy = state === "pushing" || state === "waiting" || state === "saving";
+  const cashDisabled = method === "cash" && (parseFloat(tendered) || 0) < total;
+  const mmDisabled = method === "mobile_money" && !msisdn.trim();
+
+  return (
+    <Modal open={open} onClose={() => !isBusy && onClose()} title="Complete sale" size="sm">
+      {state === "waiting" ? (
+        <WaitingScreen
+          provider={provider}
+          msisdn={msisdn}
+          total={total}
+          manual={manualMode ?? false}
+          businessMsisdn={businessMsisdn}
+          onConfirm={handleManualConfirm}
+          onCancel={handleManualCancel}
+        />
+      ) : (
+        <div className="space-y-4">
+          <div className="rounded-lg bg-ink-50 p-3">
+            <p className="text-xs text-ink-500">Amount due</p>
+            <p className="text-2xl font-bold text-ink-900">{formatMoney(total)}</p>
+          </div>
+
+          <div>
+            <span className="label">Payment method</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(["cash", "card", "mobile_money"] as const).map((m) => (
+                <button key={m} onClick={() => setMethod(m)} className={`btn ${method === m ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>
+                  {m === "mobile_money" ? "Mobile" : m[0].toUpperCase() + m.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {method === "cash" && (
+            <div>
+              <span className="label">Amount tendered</span>
+              <input className="input" type="number" step="0.01" value={tendered} onChange={(e) => setTendered(e.target.value)} />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {Array.from(new Set(quickCash.map((n) => Number(n.toFixed(2))))).map((n) => (
+                  <button key={n} onClick={() => setTendered(n.toFixed(2))} className="chip border border-ink-200 bg-white text-ink-700 hover:bg-ink-50">{formatMoney(n)}</button>
+                ))}
+              </div>
+              {change > 0 && <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>}
+            </div>
+          )}
+
+          {method === "mobile_money" && (
+            <div className="space-y-3">
+              <div>
+                <span className="label">Network provider</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {([["mtn", "MTN"], ["airtel", "Airtel"], ["zamtel", "Zamtel"]] as const).map(([p, label]) => (
+                    <button key={p} onClick={() => setProvider(p)} className={`btn ${provider === p ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <span className="label">Customer phone number</span>
+                <input className="input" placeholder="e.g. 0971234567" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} inputMode="tel" />
+                <p className="mt-1 text-xs text-ink-400">
+                  {manualMode
+                    ? "The customer will send money to your business number. You confirm when it arrives."
+                    : "A USSD prompt will be sent to this number for the customer to approve."}
+                </p>
+              </div>
+              {error && <p className="text-sm text-rose-600">{error}</p>}
+            </div>
+          )}
+
+          {method !== "mobile_money" && error && <p className="text-sm text-rose-600">{error}</p>}
+
+          <button className="btn-primary w-full py-3 text-base" disabled={isBusy || cashDisabled || mmDisabled} onClick={submit}>
+            {state === "saving" ? <><Spinner size={18} /> Saving sale…</> : state === "pushing" ? <><Spinner size={18} /> Sending request…</> : method === "mobile_money" ? (manualMode ? "Request payment" : "Send USSD & charge") : "Confirm & fiscalise"}
+          </button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function WaitingScreen({
+  provider, msisdn, total, manual, businessMsisdn, onConfirm, onCancel,
+}: {
+  provider: MmProvider; msisdn: string; total: number; manual: boolean;
+  businessMsisdn: string | null;
+  onConfirm: () => void; onCancel: () => void;
+}) {
+  const providerLabel = provider === "mtn" ? "MTN MoMo" : provider === "airtel" ? "Airtel Money" : "Zamtel Kwacha";
+  return (
+    <div className="flex flex-col items-center gap-4 py-6 text-center">
+      <div className="relative flex h-16 w-16 items-center justify-center">
+        <div className="absolute inset-0 animate-spin rounded-full border-4 border-brand-100 border-t-brand-500" />
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-brand-600"><path d="M12 18h.01M8 6h4a2 2 0 1 1 0 4H8m0 0 2 12M8 6 7 18" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </div>
+      <div>
+        <p className="text-base font-semibold text-ink-900">
+          {manual ? "Waiting for your confirmation" : "Waiting for confirmation"}
+        </p>
+        {manual ? (
+          <>
+            <p className="mt-2 text-sm text-ink-600">
+              Ask the customer to send <span className="font-semibold text-ink-900">{formatMoney(total)}</span> to:
+            </p>
+            {businessMsisdn ? (
+              <div className="mt-2 rounded-lg bg-brand-50 px-4 py-2">
+                <p className="text-lg font-bold text-brand-700">{businessMsisdn}</p>
+                <p className="text-xs text-ink-500">{providerLabel} business number</p>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-rose-600">No business number set. Add one in Settings.</p>
+            )}
+            <p className="mt-3 text-xs text-ink-400">Customer: {msisdn}</p>
+            <p className="mt-2 text-xs text-ink-500">Once you receive the money on your phone, tap "Confirm received".</p>
+          </>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-ink-500">
+              {providerLabel} USSD prompt sent to <span className="font-medium text-ink-700">{msisdn}</span>
+            </p>
+            <p className="mt-1 text-sm text-ink-500">Amount: {formatMoney(total)}</p>
+            <p className="mt-3 text-xs text-ink-400">Ask the customer to enter their PIN on their phone to confirm the payment.</p>
+          </>
+        )}
+      </div>
+      {manual ? (
+        <div className="flex w-full gap-2">
+          <button onClick={onCancel} className="btn flex-1 border border-ink-200 bg-white py-2.5 text-sm font-medium text-ink-600 hover:bg-ink-50">
+            Cancel
+          </button>
+          <button onClick={onConfirm} className="btn-primary flex-1 py-2.5 text-sm font-semibold">
+            Confirm received
+          </button>
+        </div>
+      ) : (
+        <button onClick={onCancel} className="btn w-full border border-ink-200 bg-white py-2.5 text-sm font-medium text-ink-600 hover:bg-ink-50">
+          Cancel payment
+        </button>
+      )}
+    </div>
+  );
+}

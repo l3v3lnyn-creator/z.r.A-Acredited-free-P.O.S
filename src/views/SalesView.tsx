@@ -1,0 +1,349 @@
+import { useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
+import { supabase } from "../lib/supabase";
+import type { ZraInvoice } from "../lib/types";
+import { formatMoney, formatDate } from "../lib/money";
+import { getSaleDetails, buildZraReceiptUrl, type SaleDetailsResult } from "../lib/zra";
+import { printReceipt, type ReceiptPrintData } from "../lib/printer";
+import { Modal } from "../components/Modal";
+import { Spinner } from "../components/Spinner";
+import { EmptyState } from "../components/EmptyState";
+import { useActiveLocation } from "../hooks/useActiveLocation";
+import { usePrinterSettings } from "../hooks/usePrinterSettings";
+import type { Toasts } from "../hooks/useToasts";
+
+export function SalesView({ toasts }: { toasts: Toasts }) {
+  const { locationId } = useActiveLocation();
+  const [sales, setSales] = useState<ZraInvoice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ZraInvoice | null>(null);
+  const [filter, setFilter] = useState<"all" | "fiscalised" | "pending" | "failed" | "not_required" | "credit">("all");
+  const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    let q = supabase.from("zra_invoices").select("*").order("created_at", { ascending: false }).limit(200);
+    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
+    const { data, error } = await q;
+    if (error) setError(error.message); else setSales((data as ZraInvoice[]) ?? []);
+    setLoading(false);
+  };
+
+  useEffect(() => { load(); }, [locationId]);
+
+  const deleteSale = async (sale: ZraInvoice) => {
+    if (!window.confirm("Are you sure? This will permanently delete the sale record.")) return;
+    setClearing(true);
+    try {
+      const { error: lineErr } = await supabase.from("sales_lines").delete().eq("invoice_id", sale.id);
+      if (lineErr) throw lineErr;
+      const { error: invErr } = await supabase.from("zra_invoices").delete().eq("id", sale.id);
+      if (invErr) throw invErr;
+      toasts.success("Sale deleted");
+      setSelected(null);
+      load();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to delete sale");
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const markAsPaid = async (sale: ZraInvoice) => {
+    setClearing(true);
+    try {
+      const { error } = await supabase.from("zra_invoices")
+        .update({ payment_status: "paid", balance_due: 0 })
+        .eq("id", sale.id);
+      if (error) throw error;
+      toasts.success("Sale marked as paid");
+      setSelected(null);
+      load();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to update sale");
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const filtered = useMemo(() => {
+    if (filter === "all") return sales;
+    if (filter === "credit") return sales.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0);
+    return sales.filter((s) => s.sale_status === filter);
+  }, [sales, filter]);
+
+  const summary = useMemo(() => ({
+    count: sales.length,
+    total: sales.reduce((s, x) => s + (x.tot_amt ?? 0), 0),
+    fiscalised: sales.filter((s) => s.sale_status === "fiscalised").length,
+    notRequired: sales.filter((s) => s.sale_status === "not_required").length,
+    credit: sales.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0).length,
+  }), [sales]);
+
+  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="page-toolbar gap-2">
+        <div>
+          <p className="eyebrow">Transactions · History</p>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <h2 className="font-display text-xl font-bold tracking-[-0.03em] text-ink-900">Sales history</h2>
+            <span className="hidden text-[11px] font-medium text-ink-400 sm:inline">{summary.count} sales · {formatMoney(summary.total)} · {summary.fiscalised} fiscalised{summary.notRequired > 0 ? ` · ${summary.notRequired} local` : ""}</span>
+          </div>
+        </div>
+        <div className="ml-auto flex gap-1 rounded-xl border border-ink-200/60 bg-white/70 p-1 shadow-card">
+          {(["all", "fiscalised", "pending", "failed", "not_required", "credit"] as const).map((f) => (
+            <button key={f} onClick={() => setFilter(f)} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold capitalize transition ${filter === f ? "bg-brand-700 text-white shadow-sm" : "text-ink-500 hover:bg-ink-900/[0.045] hover:text-ink-800"}`}>{f === "not_required" ? "local" : f}</button>
+          ))}
+        </div>
+      </div>
+      {error ? <EmptyState title="Could not load sales" description={error} /> : filtered.length === 0 ? (
+        <EmptyState title="No sales yet" description="Completed sales will appear here." />
+      ) : (
+        <div className="flex-1 overflow-y-auto">
+          <table className="hidden w-full text-sm md:table">
+            <thead className="sticky top-0 z-10 bg-[#f8f6f1]/95 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500 backdrop-blur-sm">
+              <tr className="border-b border-ink-200">
+                <th className="px-4 py-2 font-medium">Date</th><th className="px-4 py-2 font-medium">Local ID</th>
+                <th className="px-4 py-2 font-medium">Items</th><th className="px-4 py-2 text-right font-medium">Taxable</th>
+                <th className="px-4 py-2 text-right font-medium">VAT</th><th className="px-4 py-2 text-right font-medium">Total</th>
+                <th className="px-4 py-2 font-medium">Status</th><th className="px-4 py-2 font-medium">MRC</th><th className="px-4 py-2"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {filtered.map((s) => (
+                <tr key={s.id} className="cursor-pointer hover:bg-ink-50" onClick={() => setSelected(s)}>
+                  <td className="px-4 py-2.5 text-ink-600">{formatDate(s.created_at)}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-ink-500">{s.localid.slice(0, 8)}…</td>
+                  <td className="px-4 py-2.5 text-ink-700">{s.tot_item_cnt ?? s.lines.length}</td>
+                  <td className="px-4 py-2.5 text-right text-ink-600">{formatMoney(s.tot_taxbl_amt ?? 0)}</td>
+                  <td className="px-4 py-2.5 text-right text-ink-600">{formatMoney(s.tot_tax_amt ?? 0)}</td>
+                  <td className="px-4 py-2.5 text-right font-semibold text-ink-900">{formatMoney(s.tot_amt ?? 0)}</td>
+                  <td className="px-4 py-2.5"><StatusBadge status={s.sale_status} /></td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-ink-500">{s.mrc_no ?? "—"}</td>
+                  <td className="px-4 py-2.5 text-right text-ink-400">›</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="divide-y divide-ink-100 md:hidden">
+            {filtered.map((s) => (
+              <div key={s.id} className="cursor-pointer px-4 py-3 hover:bg-ink-50" onClick={() => setSelected(s)}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-semibold text-ink-900">{formatMoney(s.tot_amt ?? 0)}</p>
+                    {(s.payment_status === "credit" || (s.balance_due ?? 0) > 0) && (
+                      <p className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">Balance: {formatMoney(s.balance_due ?? 0)}</p>
+                    )}
+                  </div>
+                  <StatusBadge status={s.sale_status} />
+                </div>
+                <p className="mt-0.5 text-xs text-ink-400">{formatDate(s.created_at)} · {s.tot_item_cnt ?? s.lines.length} items</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {selected && (
+        <ReceiptModal
+          sale={selected}
+          onClose={() => { setSelected(null); setConfirmClear(false); }}
+          onClear={() => setConfirmClear(true)}
+          confirmClear={confirmClear}
+          clearing={clearing}
+          onConfirmClear={() => deleteSale(selected)}
+          onCancelClear={() => setConfirmClear(false)}
+          onMarkPaid={() => markAsPaid(selected)}
+        />
+      )}
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = { fiscalised: "bg-brand-100 text-brand-700", pending: "bg-amber-100 text-amber-700", failed: "bg-rose-100 text-rose-700", payment_pending: "bg-blue-100 text-blue-700", not_required: "bg-ink-100 text-ink-600" };
+  const label: Record<string, string> = { not_required: "local receipt", payment_pending: "payment pending" };
+  return <span className={`chip ${map[status] ?? "bg-ink-100 text-ink-600"}`}>{label[status] ?? status.replace("_", " ")}</span>;
+}
+
+function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfirmClear, onCancelClear, onMarkPaid }: {
+  sale: ZraInvoice; onClose: () => void; onClear: () => void; confirmClear: boolean; clearing: boolean;
+  onConfirmClear: () => void; onCancelClear: () => void; onMarkPaid: () => void;
+}) {
+  const { printer, loading: printerLoading } = usePrinterSettings();
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [saleDetails, setSaleDetails] = useState<SaleDetailsResult | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printResult, setPrintResult] = useState<{ kind: "success" | "error"; message: string; detail?: string } | null>(null);
+  const [showSystemFallback, setShowSystemFallback] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (sale.sale_status === "not_required") {
+      setSaleDetails(null);
+      setQrDataUrl(null);
+      return () => { active = false; };
+    }
+    (async () => {
+      const details = await getSaleDetails(sale.id);
+      if (!active) return;
+      setSaleDetails(details);
+
+      let url = details.receipt_url ?? sale.receipt_url ?? null;
+      if (!url && (details.receipt_signature ?? sale.rcpt_sign)) {
+        const { data: cfg } = await supabase.from("zra_public_config").select("branch_id, environment").order("created_at", { ascending: false }).limit(1).maybeSingle();
+        const c = cfg as { branch_id?: string; environment?: string } | null;
+        if (c?.branch_id) {
+          url = buildZraReceiptUrl(sale.tpin, c.branch_id, (details.receipt_signature ?? sale.rcpt_sign) as string, c.environment === "sandbox");
+        }
+      }
+      const qrSource = url || sale.localid;
+      if (qrSource) {
+        QRCode.toDataURL(qrSource, { margin: 1, width: 280, errorCorrectionLevel: "M" })
+          .then((d) => { if (active) setQrDataUrl(d); })
+          .catch(() => {});
+      }
+    })();
+    return () => { active = false; };
+  }, [sale.id, sale.tpin, sale.rcpt_sign, sale.receipt_url, sale.localid, sale.sale_status]);
+
+  const taxSummary = (saleDetails?.sales_tax_summary ?? sale.sales_tax_summary) as Array<{ tax_rate: string; tax_amount: number; taxable_amount: number }> | null;
+  const serialNumber = saleDetails?.serial_number ?? sale.serial_number ?? null;
+  const receiptNumber = saleDetails?.receipt_number ?? sale.rcpt_no ?? null;
+
+  const printData: ReceiptPrintData = {
+    invoiceId: sale.id,
+    lines: sale.lines.map((line) => {
+      const unitPrice = Number(line.recommendedRetail ?? 0);
+      const lineTotal = Number(line.lineTotal ?? unitPrice * Number(line.qty || 0));
+      return {
+        description: line.description ?? line.plu,
+        qty: Number(line.qty) || 0,
+        unitPrice: unitPrice || (lineTotal / Math.max(1, Number(line.qty) || 1)),
+        lineTotal,
+        vat: undefined,
+      };
+    }),
+    subtotal: Number(sale.tot_amt ?? 0),
+    taxable: Number(sale.tot_taxbl_amt ?? 0),
+    tax: Number(sale.tot_tax_amt ?? 0),
+    total: Number(sale.tot_amt ?? 0),
+    paymentMethod: "",
+    tendered: 0,
+    change: 0,
+    tpin: sale.tpin,
+    rcptNo: receiptNumber,
+    sdcId: sale.sdc_id,
+    mrcNo: sale.mrc_no,
+    intrlData: sale.intrl_data,
+    rcptSign: sale.rcpt_sign,
+    resultDt: sale.result_dt,
+    fiscalised: sale.sale_status === "fiscalised",
+    zraEnabled: sale.sale_status !== "not_required",
+    createdAt: sale.created_at,
+    receiptUrl: saleDetails?.receipt_url ?? sale.receipt_url,
+    serialNumber,
+    salesTaxSummary: taxSummary,
+    saleNumber: sale.sale_number,
+    brandName: "LUSAKA RETAIL",
+    footerText: "Thank you for shopping with us!",
+    cashierName: sale.user_name,
+  };
+
+  const handlePrint = async (forceBrowser = false) => {
+    if (printing) return;
+    setPrinting(true);
+    setPrintResult(null);
+    setShowSystemFallback(false);
+    try {
+      const result = await printReceipt(printData, printer, { qrDataUrl, forceBrowser });
+      setPrintResult({ kind: result.ok ? "success" : "error", message: result.message, detail: result.detail });
+      if (!result.ok && result.fallbackAvailable) setShowSystemFallback(true);
+    } catch (err) {
+      setPrintResult({ kind: "error", message: "The receipt could not be printed.", detail: err instanceof Error ? err.message : String(err) });
+      setShowSystemFallback(true);
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Receipt" size="sm">
+      <div className="rounded-lg border border-dashed border-ink-300 bg-white p-4 font-mono text-xs text-ink-800">
+        <div className="text-center"><p className="font-bold">LUSAKA RETAIL</p><p>Plot 123, Cairo Road</p><p>Lusaka, Zambia</p>{sale.tpin && <p>TPIN: {sale.tpin}</p>}</div>
+        <div className="my-2 border-t border-dashed border-ink-300" />
+        <div className="flex justify-between"><span>Receipt #</span><span>{sale.localid.slice(0, 12)}</span></div>
+        {receiptNumber != null && <div className="flex justify-between"><span>{sale.sale_status === "not_required" ? "Local receipt" : "ZRA Receipt"}</span><span>{receiptNumber}</span></div>}
+        {serialNumber && <div className="flex justify-between"><span>Serial</span><span>{serialNumber}</span></div>}
+        <div className="flex justify-between"><span>Date</span><span>{formatDate(sale.created_at)}</span></div>
+        <div className="my-2 border-t border-dashed border-ink-300" />
+        <table className="w-full">
+          <thead><tr className="text-left text-ink-500"><th className="font-medium">Item</th><th className="text-right font-medium">Qty</th><th className="text-right font-medium">Total</th></tr></thead>
+          <tbody>
+            {sale.lines.map((l, i) => (<tr key={i}><td className="py-0.5">{l.description ?? l.plu}</td><td className="py-0.5 text-right">{l.qty}</td><td className="py-0.5 text-right">{formatMoney(l.lineTotal ?? 0)}</td></tr>))}
+          </tbody>
+        </table>
+        <div className="my-2 border-t border-dashed border-ink-300" />
+        <div className="flex justify-between"><span>Taxable</span><span>{formatMoney(sale.tot_taxbl_amt ?? 0)}</span></div>
+        {taxSummary && taxSummary.length > 0 ? (
+          taxSummary.map((t, i) => (
+            <div key={i} className="flex justify-between"><span>VAT {t.tax_rate}</span><span>{formatMoney(t.tax_amount)}</span></div>
+          ))
+        ) : (
+          <div className="flex justify-between"><span>VAT</span><span>{formatMoney(sale.tot_tax_amt ?? 0)}</span></div>
+        )}
+        <div className="flex justify-between font-bold"><span>TOTAL</span><span>{formatMoney(sale.tot_amt ?? 0)}</span></div>
+        <div className="my-2 border-t border-dashed border-ink-300" />
+        {qrDataUrl && sale.sale_status !== "not_required" && (
+          <div className="flex justify-center my-2"><img src={qrDataUrl} width={140} height={140} alt="ZRA QR Code" /></div>
+        )}
+        <div className="text-center"><p>Status: <span className="font-bold">{sale.sale_status === "not_required" ? "LOCAL RECEIPT (ZRA OFF)" : sale.sale_status.toUpperCase()}</span></p>
+          {sale.mrc_no && <p>MRC: {sale.mrc_no}</p>}{sale.sdc_id && <p>SDC: {sale.sdc_id}</p>}
+          {sale.intrl_data && <p className="break-all">Internal: {sale.intrl_data}</p>}{sale.rcpt_sign && <p className="break-all">Sign: {sale.rcpt_sign}</p>}
+        </div>
+        <div className="mt-3 text-center text-[10px] text-ink-400">Thank you for shopping with us!</div>
+      </div>
+      <div className="mt-4 space-y-3">
+        {printResult && (
+          <div className={`rounded-lg border p-3 text-xs ${printResult.kind === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+            <p className="font-semibold">{printResult.kind === "success" ? "Receipt sent" : "Could not print"}</p>
+            <p className="mt-0.5">{printResult.message}</p>
+            {printResult.detail && <p className="mt-1 opacity-80">{printResult.detail}</p>}
+          </div>
+        )}
+        {confirmClear ? (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 p-3">
+            <p className="text-sm font-semibold text-rose-800">Clear this sale?</p>
+            <p className="mt-0.5 text-xs text-rose-600">This permanently removes the sale record and its line items. This cannot be undone.</p>
+            <div className="mt-3 flex justify-end gap-2">
+              <button className="btn-ghost text-xs" onClick={onCancelClear} disabled={clearing}>Cancel</button>
+              <button className="btn-danger text-xs" onClick={onConfirmClear} disabled={clearing}>
+                {clearing ? <Spinner size={14} /> : null}Yes, clear it
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="btn-ghost text-xs text-rose-600 hover:bg-rose-50" onClick={onClear} title="Remove this sale record">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M10 11v6M14 11v6" /></svg>
+              Clear sale
+            </button>
+            {showSystemFallback && (
+              <button className="btn-outline text-xs" onClick={() => void handlePrint(true)} disabled={printing || printerLoading}>
+                Use system print
+              </button>
+            )}
+            <button className="btn-ghost text-xs" onClick={() => void handlePrint(false)} disabled={printing || printerLoading}>
+              {printing ? <Spinner size={14} /> : null}
+              {printing ? "Printing…" : "Print"}
+            </button>
+            <button className="btn-primary text-xs" onClick={onClose}>Done</button>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

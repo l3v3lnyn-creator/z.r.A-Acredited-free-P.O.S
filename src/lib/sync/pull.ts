@@ -1,0 +1,170 @@
+import { db, type LocalInvoice } from "../db";
+import { supabase } from "../supabase";
+
+type Row = Record<string, unknown> & {
+  id: string;
+  store_id?: string;
+  updated_at?: string;
+  deleted_at?: string | null;
+};
+
+interface TablePage {
+  rows: Row[];
+  next_cursor: { ts: string; id: string };
+  has_more: boolean;
+}
+
+interface PullResponse {
+  server_time: string;
+  tables: Record<string, TablePage>;
+}
+
+export interface PullResult {
+  pulled: number;
+  offline: boolean;
+  error?: string;
+}
+
+const CURSOR_KEY = (storeId: string) => `sync_cursors:${storeId}`;
+
+async function getCursors(storeId: string): Promise<Record<string, { ts: string; id: string }>> {
+  const row = await db.meta.get(CURSOR_KEY(storeId));
+  return (row?.value as Record<string, { ts: string; id: string }>) ?? {};
+}
+
+async function saveCursors(storeId: string, cursors: Record<string, { ts: string; id: string }>): Promise<void> {
+  await db.meta.put({ key: CURSOR_KEY(storeId), value: cursors });
+}
+
+async function tombstone(storeId: string, entity: string, entityId: string, deletedAt: string): Promise<void> {
+  await db.tombstones.put({
+    key: `${entity}:${entityId}`,
+    store_id: storeId,
+    entity,
+    entity_id: entityId,
+    deleted_at: deletedAt,
+  });
+}
+
+async function upsertInvoices(rows: Row[]): Promise<number> {
+  let n = 0;
+  for (const row of rows) {
+    if (row.deleted_at) {
+      await db.invoices.delete(row.id);
+      await tombstone(String(row.store_id), "invoice", row.id, String(row.deleted_at));
+      n += 1;
+      continue;
+    }
+    const existing = await db.invoices.get(row.id);
+    const merged: LocalInvoice = {
+      ...(existing ?? {}),
+      ...(row as unknown as LocalInvoice),
+      local_receipt_no: (row.local_receipt_no as string | null) ?? existing?.local_receipt_no ?? null,
+      sync_state: "synced",
+    };
+    await db.invoices.put(merged);
+    n += 1;
+  }
+  return n;
+}
+
+async function applyPage(key: string, page: TablePage): Promise<number> {
+  const rows = page.rows ?? [];
+  if (rows.length === 0) return 0;
+
+  const storeId = String(rows[0].store_id ?? "");
+
+  switch (key) {
+    case "products":
+      for (const r of rows) {
+        if (r.deleted_at) { await db.products.delete(r.id); await tombstone(storeId, "product", r.id, String(r.deleted_at)); }
+        else await db.products.put(r as never);
+      }
+      return rows.length;
+    case "customers":
+      for (const r of rows) {
+        if (r.deleted_at) { await db.customers.delete(r.id); await tombstone(storeId, "customer", r.id, String(r.deleted_at)); }
+        else await db.customers.put(r as never);
+      }
+      return rows.length;
+    case "invoices":
+      return upsertInvoices(rows);
+    case "menu_categories":
+      for (const r of rows) {
+        if (r.deleted_at) { await db.menu_categories.delete(r.id); await tombstone(storeId, "menu_category", r.id, String(r.deleted_at)); }
+        else await db.menu_categories.put(r as never);
+      }
+      return rows.length;
+    case "menu_items":
+      for (const r of rows) {
+        if (r.deleted_at) { await db.menu_items.delete(r.id); await tombstone(storeId, "menu_item", r.id, String(r.deleted_at)); }
+        else await db.menu_items.put(r as never);
+      }
+      return rows.length;
+    case "restaurant_tables":
+      for (const r of rows) {
+        if (r.deleted_at) { await db.restaurant_tables.delete(r.id); await tombstone(storeId, "table", r.id, String(r.deleted_at)); }
+        else await db.restaurant_tables.put(r as never);
+      }
+      return rows.length;
+    case "inventory_locations":
+      for (const r of rows) await db.locations.put(r as never);
+      return rows.length;
+    case "stock_levels":
+      for (const r of rows) await db.stock_levels.put(r as never);
+      return rows.length;
+    case "cash_transactions":
+      for (const r of rows) await db.cash_transactions.put(r as never);
+      return rows.length;
+    case "company_settings":
+    case "other_settings":
+    case "printer_settings":
+      for (const r of rows) {
+        const sid = String(r.store_id ?? "");
+        if (!sid) continue;
+        await db.settings.put({ key, store_id: sid, value: r, updated_at: String(r.updated_at ?? new Date().toISOString()) });
+      }
+      return rows.length;
+    default:
+      return 0;
+  }
+}
+
+export async function pullOnce(storeId: string, limit = 500): Promise<PullResult> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { pulled: 0, offline: true };
+  }
+
+  const cursors = await getCursors(storeId);
+  let pulled = 0;
+
+  for (let page = 0; page < 20; page += 1) {
+    let data: PullResponse | null = null;
+    try {
+      const res = await supabase.rpc("sync_pull", { p_store_id: storeId, p_cursors: cursors, p_limit: limit });
+      if (res.error) {
+        const message = res.error.message ?? "Pull failed";
+        const offline = /fetch|network|failed to send|timeout|abort|signal is aborted/i.test(message);
+        return { pulled, offline, error: message };
+      }
+      data = res.data as PullResponse;
+    } catch (err) {
+      return { pulled, offline: true, error: err instanceof Error ? err.message : "Network error" };
+    }
+
+    if (!data?.tables) break;
+
+    let more = false;
+    for (const [key, tablePage] of Object.entries(data.tables)) {
+      pulled += await applyPage(key, tablePage);
+      if (tablePage.next_cursor?.ts) cursors[key] = tablePage.next_cursor;
+      if (tablePage.has_more) more = true;
+    }
+
+    await saveCursors(storeId, cursors);
+    if (!more) break;
+  }
+
+  await db.meta.put({ key: `last_pull:${storeId}`, value: new Date().toISOString() });
+  return { pulled, offline: false };
+}
