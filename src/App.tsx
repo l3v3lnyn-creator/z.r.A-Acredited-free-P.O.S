@@ -267,7 +267,7 @@ function Header({
 
   return (
     <header className="app-header flex flex-shrink-0 items-center justify-between gap-2 border-b border-white/10">
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2 xl:gap-1">
         <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent-200 via-accent-300 to-accent-500 text-brand-950 shadow-gold ring-1 ring-white/30 transition-transform duration-200 hover:scale-105">
           {isHospitality
             ? <BellIcon />
@@ -277,15 +277,15 @@ function Header({
         </div>
         <div className="min-w-0 leading-tight">
           <p className="truncate font-display text-[12px] font-bold tracking-[-0.01em] text-white">{isHospitality ? "Lusaka Hospitality" : isRestaurant ? "Lusaka Dining" : "Lusaka Retail"}</p>
-          <p className="hidden text-[8px] font-semibold uppercase tracking-[0.17em] text-white/40 sm:block">{isHospitality ? "Hospitality POS" : isRestaurant ? "Restaurant POS" : "ZRA Smart Invoice POS"}</p>
+          <p className="hidden text-[8px] font-semibold uppercase tracking-[0.17em] text-white/40 sm:block xl:hidden 3xl:block">{isHospitality ? "Hospitality POS" : isRestaurant ? "Restaurant POS" : "ZRA Smart Invoice POS"}</p>
         </div>
-        <span className="hidden h-4 w-px bg-white/15 sm:block" />
+        <span className="hidden h-4 w-px bg-white/15 sm:block xl:hidden 3xl:block" />
         <StoreSwitcher stores={stores} activeStoreId={activeStoreId} onSwitchStore={onSwitchStore} />
-        <span className="hidden h-4 w-px bg-white/15 sm:block" />
+        <span className="hidden h-4 w-px bg-white/15 sm:block xl:hidden 3xl:block" />
         <LocationSwitcher />
       </div>
 
-      <nav ref={navRef} className="no-scrollbar hidden min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-white/[0.06] p-1 ring-1 ring-inset ring-white/10 backdrop-blur-sm lg:flex">
+      <nav ref={navRef} className="no-scrollbar hidden min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-white/[0.06] p-1 ring-1 ring-inset ring-white/10 backdrop-blur-sm lg:flex xl:p-0.5 3xl:p-1">
         {tabs.filter(t => t.id !== "settings").map((t) => {
           return (
             <button
@@ -294,7 +294,7 @@ function Header({
               onClick={() => setTab(t.id)}
               aria-label={t.label}
               title={t.label}
-              className={`nav-indicator flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all xl:px-2.5 xl:text-xs 2xl:px-3 2xl:text-[13px] ${tab === t.id ? "bg-[#fbf8f1] text-brand-900 shadow-card" : "text-white/55 hover:bg-white/10 hover:text-white"}`}
+              className={`nav-indicator flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all xl:gap-0.5 xl:px-[5px] xl:text-[11px] 3xl:gap-1.5 3xl:px-3 3xl:text-[13px] ${tab === t.id ? "bg-[#fbf8f1] text-brand-900 shadow-card" : "text-white/55 hover:bg-white/10 hover:text-white"}`}
             >
               <span className="[&>svg]:h-3.5 [&>svg]:w-3.5">{t.icon}</span>
               <span className="hidden xl:inline">{t.label}</span>
@@ -315,7 +315,7 @@ function Header({
           <div className={`flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br text-[10px] font-bold text-white shadow-sm ring-2 ring-white/15 ${avatarGradient}`}>
             {user.fullName.charAt(0).toUpperCase()}
           </div>
-          <span className="hidden text-xs font-medium xl:block">{user.fullName}</span>
+          <span className="hidden max-w-[130px] truncate text-xs font-medium 3xl:block">{user.fullName}</span>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={`text-white/40 transition-transform duration-200 ${menuOpen ? "rotate-180" : ""}`}><path d="m6 9 6 6 6-6" /></svg>
         </button>
         {menuOpen && (
@@ -366,7 +366,7 @@ function StoreSwitcher({
         className="flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-2.5 text-[11px] font-medium leading-none text-white/85 backdrop-blur-sm transition hover:border-white/25 hover:bg-white/15 hover:text-white"
       >
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-accent-300"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" /></svg>
-        <span className="max-w-[80px] truncate sm:max-w-[120px]">{active ? active.name : "Store"}</span>
+        <span className="max-w-[80px] truncate sm:max-w-[120px] xl:max-w-[75px] 3xl:max-w-[140px]">{active ? active.name : "Store"}</span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-white/35"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {open && (
@@ -428,7 +428,7 @@ function LocationSwitcher() {
         className="flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-2.5 text-[11px] font-medium leading-none text-white/85 backdrop-blur-sm transition hover:border-white/25 hover:bg-white/15 hover:text-white"
       >
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-accent-300"><path d="M20 10c0 4.9-8 12-8 12s-8-7.1-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>
-        <span className="max-w-[96px] truncate sm:max-w-[130px]">{active ? active.name : "All locations"}</span>
+        <span className="max-w-[96px] truncate sm:max-w-[130px] xl:max-w-[85px] 3xl:max-w-[150px]">{active ? active.name : "All locations"}</span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-white/35"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {open && (

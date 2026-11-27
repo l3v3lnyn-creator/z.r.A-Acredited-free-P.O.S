@@ -3,6 +3,12 @@ export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      // The header carries 8 nav tabs plus brand, store, location, sync and
+      // account controls. It only has room for the roomy (2xl-style) variant
+      // from ~1760px up; below that the compact variant is used.
+      screens: {
+        "3xl": "1900px",
+      },
       fontFamily: {
         sans: ["Inter", "ui-sans-serif", "system-ui", "sans-serif"],
         display: ["Manrope", "Inter", "ui-sans-serif", "system-ui", "sans-serif"],
