@@ -1,21 +1,48 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ActiveLocationProvider, useActiveLocation } from "./hooks/useActiveLocation";
 import { BusinessModeProvider, useBusinessMode } from "./hooks/useBusinessMode";
 import { RegisterView } from "./views/RegisterView";
-import { RestaurantRegisterView } from "./views/RestaurantRegisterView";
-import { ProductsView } from "./views/ProductsView";
-import { MenuView } from "./views/MenuView";
-import { SalesView } from "./views/SalesView";
-import { DashboardView } from "./views/DashboardView";
-import { SettingsView } from "./views/SettingsView";
-import { InventoryView } from "./views/InventoryView";
-import { UsersView } from "./views/UsersView";
-import { ComplianceView } from "./views/ComplianceView";
-import { ManagementView } from "./views/ManagementView";
-import { TablesView } from "./views/TablesView";
-import { KitchenView } from "./views/KitchenView";
 import { LoginScreen } from "./views/LoginScreen";
 import { OnboardingScreen } from "./views/OnboardingScreen";
+
+// Heavy screens are split into their own chunks and fetched on first visit.
+// The register stays eager because it is the landing screen.
+const RestaurantRegisterView = lazy(() =>
+  import("./views/RestaurantRegisterView").then((m) => ({ default: m.RestaurantRegisterView })),
+);
+const ProductsView = lazy(() =>
+  import("./views/ProductsView").then((m) => ({ default: m.ProductsView })),
+);
+const MenuView = lazy(() =>
+  import("./views/MenuView").then((m) => ({ default: m.MenuView })),
+);
+const SalesView = lazy(() =>
+  import("./views/SalesView").then((m) => ({ default: m.SalesView })),
+);
+const DashboardView = lazy(() =>
+  import("./views/DashboardView").then((m) => ({ default: m.DashboardView })),
+);
+const SettingsView = lazy(() =>
+  import("./views/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const InventoryView = lazy(() =>
+  import("./views/InventoryView").then((m) => ({ default: m.InventoryView })),
+);
+const UsersView = lazy(() =>
+  import("./views/UsersView").then((m) => ({ default: m.UsersView })),
+);
+const ComplianceView = lazy(() =>
+  import("./views/ComplianceView").then((m) => ({ default: m.ComplianceView })),
+);
+const ManagementView = lazy(() =>
+  import("./views/ManagementView").then((m) => ({ default: m.ManagementView })),
+);
+const TablesView = lazy(() =>
+  import("./views/TablesView").then((m) => ({ default: m.TablesView })),
+);
+const KitchenView = lazy(() =>
+  import("./views/KitchenView").then((m) => ({ default: m.KitchenView })),
+);
 import { ToastStack } from "./components/Toast";
 import { useToasts } from "./hooks/useToasts";
 import { useAuth, type Role, type StoreSummary } from "./hooks/useAuth";
@@ -177,17 +204,25 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
         />
         <OfflineBanner />
         <main ref={mainRef} className="app-main min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-          {activeTab === "register" && (isServiceMode ? <RestaurantRegisterView toasts={toasts} onNavigate={setTab} cashierName={auth.user!.fullName} /> : <RegisterView toasts={toasts} cashierName={auth.user!.fullName} />)}
-          {activeTab === "products" && (isServiceMode ? <MenuView toasts={toasts} /> : <ProductsView toasts={toasts} />)}
-          {activeTab === "inventory" && !isServiceMode && <InventoryView toasts={toasts} />}
-          {activeTab === "tables" && isServiceMode && <TablesView toasts={toasts} />}
-          {activeTab === "kitchen" && isServiceMode && <KitchenView toasts={toasts} />}
-          {activeTab === "sales" && <SalesView toasts={toasts} />}
-          {activeTab === "dashboard" && <DashboardView />}
-          {activeTab === "management" && <ManagementView toasts={toasts} />}
-          {activeTab === "compliance" && <ComplianceView toasts={toasts} />}
-          {activeTab === "users" && <UsersView toasts={toasts} storeId={activeStoreId} />}
-          {activeTab === "settings" && <SettingsView toasts={toasts} />}
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center py-16 text-ink-400">
+                <Spinner size={28} />
+              </div>
+            }
+          >
+            {activeTab === "register" && (isServiceMode ? <RestaurantRegisterView toasts={toasts} onNavigate={setTab} cashierName={auth.user!.fullName} /> : <RegisterView toasts={toasts} cashierName={auth.user!.fullName} />)}
+            {activeTab === "products" && (isServiceMode ? <MenuView toasts={toasts} /> : <ProductsView toasts={toasts} />)}
+            {activeTab === "inventory" && !isServiceMode && <InventoryView toasts={toasts} />}
+            {activeTab === "tables" && isServiceMode && <TablesView toasts={toasts} />}
+            {activeTab === "kitchen" && isServiceMode && <KitchenView toasts={toasts} />}
+            {activeTab === "sales" && <SalesView toasts={toasts} />}
+            {activeTab === "dashboard" && <DashboardView />}
+            {activeTab === "management" && <ManagementView toasts={toasts} />}
+            {activeTab === "compliance" && <ComplianceView toasts={toasts} />}
+            {activeTab === "users" && <UsersView toasts={toasts} storeId={activeStoreId} />}
+            {activeTab === "settings" && <SettingsView toasts={toasts} />}
+          </Suspense>
         </main>
         <BottomNav tab={activeTab} setTab={setTab} tabs={visibleTabs} />
         <ToastStack toasts={toasts.toasts} />
