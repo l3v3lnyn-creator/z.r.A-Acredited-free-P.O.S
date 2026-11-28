@@ -7,7 +7,7 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
 import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, isDesktopRawSupported, listDesktopPrinters, type DesktopPrinterInfo } from "../lib/printer";
-import { useBusinessMode } from "../hooks/useBusinessMode";
+import { BUILT_IN_ENVS, useBusinessMode, type BusinessMode, type BuiltInBusinessMode, type CustomEnvironment } from "../hooks/useBusinessMode";
 import { getActiveStoreId } from "../lib/activeStore";
 import {
   readCachedSettings,
@@ -1045,7 +1045,57 @@ const environmentThemes = {
     chip: "border-sky-200/20 bg-sky-50/10 text-sky-50/90",
     check: "bg-sky-300 text-sky-950",
   },
+  pharmacy: {
+    gradient: "from-emerald-400 via-teal-500 to-green-700",
+    ring: "ring-emerald-200/40",
+    glow: "bg-emerald-400/35",
+    iconSelected: "bg-white text-emerald-700",
+    chip: "border-emerald-200/20 bg-emerald-50/10 text-emerald-50/90",
+    check: "bg-emerald-300 text-emerald-950",
+  },
+  mechanic: {
+    gradient: "from-slate-500 via-gray-600 to-slate-800",
+    ring: "ring-slate-300/40",
+    glow: "bg-slate-400/35",
+    iconSelected: "bg-white text-slate-700",
+    chip: "border-slate-200/20 bg-slate-50/10 text-slate-50/90",
+    check: "bg-slate-300 text-slate-950",
+  },
+  services: {
+    gradient: "from-violet-400 via-purple-500 to-indigo-700",
+    ring: "ring-violet-200/40",
+    glow: "bg-violet-400/35",
+    iconSelected: "bg-white text-violet-700",
+    chip: "border-violet-200/20 bg-violet-50/10 text-violet-50/90",
+    check: "bg-violet-300 text-violet-950",
+  },
 } as const;
+
+function PharmacyIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z" />
+      <path d="m8.5 8.5 7 7" />
+    </svg>
+  );
+}
+
+function MechanicIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.77 3.77Z" />
+    </svg>
+  );
+}
+
+function ServicesIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </svg>
+  );
+}
 
 function SparkleIcon() {
   return (
