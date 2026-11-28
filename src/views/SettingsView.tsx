@@ -7,10 +7,11 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
 import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported } from "../lib/printer";
+import { getActiveStoreId } from "../lib/activeStore";
 import { useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
-type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "";
+type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "";
 type ZraProvider = "digitax" | "vsdc";
 
 function hasDigitaxKey(value: string | null | undefined): boolean {
@@ -39,8 +40,46 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [savingCompany, setSavingCompany] = useState(false);
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingOther, setSavingOther] = useState(false);
+
+  // Restaurant-specific state
+  const [tableGroups, setTableGroups] = useState<{ id: string; name: string; active: boolean }[]>([]);
+  const [tableGroupName, setTableGroupName] = useState("");
+  const [tableGroupActive, setTableGroupActive] = useState(true);
+  const [editingTableGroup, setEditingTableGroup] = useState<{ id: string; name: string; active: boolean } | null>(null);
+  const [savingTableGroup, setSavingTableGroup] = useState(false);
+
+  const [kitchenDisplays, setKitchenDisplays] = useState<{ id: string; name: string; ip: string; active: boolean; courses: string[] }[]>([]);
+  const [kitchenDisplayName, setKitchenDisplayName] = useState("");
+  const [kitchenDisplayIP, setKitchenDisplayIP] = useState("");
+  const [kitchenDisplayActive, setKitchenDisplayActive] = useState(true);
+  const [kitchenDisplayCourses, setKitchenDisplayCourses] = useState<string[]>([]);
+  const [editingKitchenDisplay, setEditingKitchenDisplay] = useState<{ id: string; name: string; ip: string; active: boolean; courses: string[] } | null>(null);
+  const [savingKitchenDisplay, setSavingKitchenDisplay] = useState(false);
+
+  const [courses, setCourses] = useState<{ id: string; name: string; prepTime: number }[]>([]);
+  const [courseName, setCourseName] = useState("");
+  const [coursePrepTime, setCoursePrepTime] = useState(0);
+  const [editingCourse, setEditingCourse] = useState<{ id: string; name: string; prepTime: number } | null>(null);
+  const [savingCourse, setSavingCourse] = useState(false);
+
+  const [modifierGroups, setModifierGroups] = useState<{ id: string; name: string; minQty: boolean; maxQty: boolean }[]>([]);
+  const [modifierGroupName, setModifierGroupName] = useState("");
+  const [modifierGroupMinQty, setModifierGroupMinQty] = useState(false);
+  const [modifierGroupMaxQty, setModifierGroupMaxQty] = useState(false);
+  const [editingModifierGroup, setEditingModifierGroup] = useState<{ id: string; name: string; minQty: boolean; maxQty: boolean } | null>(null);
+  const [savingModifierGroup, setSavingModifierGroup] = useState(false);
+
+  const [paymentMethods, setPaymentMethods] = useState<{ id: string; name: string; type: number; openDrawer: boolean; isDefault: boolean; active: boolean }[]>([]);
+  const [paymentMethodName, setPaymentMethodName] = useState("");
+  const [paymentMethodType, setPaymentMethodType] = useState(0);
+  const [paymentMethodOpenDrawer, setPaymentMethodOpenDrawer] = useState(false);
+  const [paymentMethodDefault, setPaymentMethodDefault] = useState(false);
+  const [paymentMethodActive, setPaymentMethodActive] = useState(true);
+  const [editingPaymentMethod, setEditingPaymentMethod] = useState<{ id: string; name: string; type: number; openDrawer: boolean; isDefault: boolean; active: boolean } | null>(null);
+  const [savingPaymentMethod, setSavingPaymentMethod] = useState(false);
+
   const [open, setOpen] = useState<Section>("environment");
-  const { mode, setMode } = useBusinessMode();
+  const { mode, setMode, isRestaurant, isHospitality, isMechanic, isServices } = useBusinessMode();
 
   const saveBusinessMode = async (newMode: string) => {
     const { data: existing } = await supabase.from("other_settings").select("id").order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -281,7 +320,158 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (error) toasts.error(error.message); else toasts.success("Settings saved");
   };
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  // Restaurant-specific save/load functions
+  const loadRestaurantData = async () => {
+    try {
+      const [tgRes, kdRes, crRes, mgRes, pmRes] = await Promise.all([
+        supabase.from("restaurant_table_groups").select("*").order("created_at", { ascending: true }),
+        supabase.from("restaurant_kitchen_displays").select("*").order("created_at", { ascending: true }),
+        supabase.from("restaurant_courses").select("*").order("created_at", { ascending: true }),
+        supabase.from("restaurant_modifier_groups").select("*").order("created_at", { ascending: true }),
+        supabase.from("restaurant_payment_methods").select("*").order("created_at", { ascending: true }),
+      ]);
+      if (tgRes.data) setTableGroups(tgRes.data);
+      if (kdRes.data) setKitchenDisplays(kdRes.data);
+      if (crRes.data) setCourses(crRes.data);
+      if (mgRes.data) setModifierGroups(mgRes.data);
+      if (pmRes.data) setPaymentMethods(pmRes.data);
+    } catch (e) {
+      console.warn("Restaurant data load failed:", e);
+    }
+  };
+
+  const saveTableGroup = async () => {
+    if (!tableGroupName.trim()) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setSavingTableGroup(true);
+    try {
+      if (editingTableGroup) {
+        const { error } = await supabase.from("restaurant_table_groups").update({ name: tableGroupName, active: tableGroupActive, updated_at: new Date().toISOString() }).eq("id", editingTableGroup.id);
+        if (error) throw error;
+        setTableGroups(tableGroups.map(g => g.id === editingTableGroup.id ? { ...g, name: tableGroupName, active: tableGroupActive } : g));
+      } else {
+        const { data, error } = await supabase.from("restaurant_table_groups").insert({ store_id: storeId, name: tableGroupName, active: tableGroupActive }).select("*").maybeSingle();
+        if (error) throw error;
+        if (data) setTableGroups([...tableGroups, data]);
+      }
+      toasts.success(editingTableGroup ? "Table group updated" : "Table group added");
+      setTableGroupName(""); setTableGroupActive(true); setEditingTableGroup(null);
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save table group"); }
+    setSavingTableGroup(false);
+  };
+
+  const deleteTableGroup = async (id: string) => {
+    const { error } = await supabase.from("restaurant_table_groups").delete().eq("id", id);
+    if (error) toasts.error(error.message); else { setTableGroups(tableGroups.filter(g => g.id !== id)); toasts.success("Table group deleted"); }
+  };
+
+  const saveKitchenDisplay = async () => {
+    if (!kitchenDisplayName.trim()) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setSavingKitchenDisplay(true);
+    try {
+      if (editingKitchenDisplay) {
+        const { error } = await supabase.from("restaurant_kitchen_displays").update({ name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses, updated_at: new Date().toISOString() }).eq("id", editingKitchenDisplay.id);
+        if (error) throw error;
+        setKitchenDisplays(kitchenDisplays.map(d => d.id === editingKitchenDisplay.id ? { ...d, name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses } : d));
+      } else {
+        const { data, error } = await supabase.from("restaurant_kitchen_displays").insert({ store_id: storeId, name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses }).select("*").maybeSingle();
+        if (error) throw error;
+        if (data) setKitchenDisplays([...kitchenDisplays, data]);
+      }
+      toasts.success(editingKitchenDisplay ? "Kitchen display updated" : "Kitchen display added");
+      setKitchenDisplayName(""); setKitchenDisplayIP(""); setKitchenDisplayActive(true); setKitchenDisplayCourses([]); setEditingKitchenDisplay(null);
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save kitchen display"); }
+    setSavingKitchenDisplay(false);
+  };
+
+  const deleteKitchenDisplay = async (id: string) => {
+    const { error } = await supabase.from("restaurant_kitchen_displays").delete().eq("id", id);
+    if (error) toasts.error(error.message); else { setKitchenDisplays(kitchenDisplays.filter(d => d.id !== id)); toasts.success("Kitchen display deleted"); }
+  };
+
+  const saveCourse = async () => {
+    if (!courseName.trim()) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setSavingCourse(true);
+    try {
+      if (editingCourse) {
+        const { error } = await supabase.from("restaurant_courses").update({ name: courseName, prep_time: coursePrepTime, updated_at: new Date().toISOString() }).eq("id", editingCourse.id);
+        if (error) throw error;
+        setCourses(courses.map(c => c.id === editingCourse.id ? { ...c, name: courseName, prepTime: coursePrepTime } : c));
+      } else {
+        const { data, error } = await supabase.from("restaurant_courses").insert({ store_id: storeId, name: courseName, prep_time: coursePrepTime }).select("*").maybeSingle();
+        if (error) throw error;
+        if (data) setCourses([...courses, data]);
+      }
+      toasts.success(editingCourse ? "Course updated" : "Course added");
+      setCourseName(""); setCoursePrepTime(0); setEditingCourse(null);
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save course"); }
+    setSavingCourse(false);
+  };
+
+  const deleteCourse = async (id: string) => {
+    const { error } = await supabase.from("restaurant_courses").delete().eq("id", id);
+    if (error) toasts.error(error.message); else { setCourses(courses.filter(c => c.id !== id)); toasts.success("Course deleted"); }
+  };
+
+  const saveModifierGroup = async () => {
+    if (!modifierGroupName.trim()) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setSavingModifierGroup(true);
+    try {
+      if (editingModifierGroup) {
+        const { error } = await supabase.from("restaurant_modifier_groups").update({ name: modifierGroupName, min_qty: modifierGroupMinQty, max_qty: modifierGroupMaxQty, updated_at: new Date().toISOString() }).eq("id", editingModifierGroup.id);
+        if (error) throw error;
+        setModifierGroups(modifierGroups.map(g => g.id === editingModifierGroup.id ? { ...g, name: modifierGroupName, minQty: modifierGroupMinQty, maxQty: modifierGroupMaxQty } : g));
+      } else {
+        const { data, error } = await supabase.from("restaurant_modifier_groups").insert({ store_id: storeId, name: modifierGroupName, min_qty: modifierGroupMinQty, max_qty: modifierGroupMaxQty }).select("*").maybeSingle();
+        if (error) throw error;
+        if (data) setModifierGroups([...modifierGroups, data]);
+      }
+      toasts.success(editingModifierGroup ? "Modifier group updated" : "Modifier group added");
+      setModifierGroupName(""); setModifierGroupMinQty(false); setModifierGroupMaxQty(false); setEditingModifierGroup(null);
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save modifier group"); }
+    setSavingModifierGroup(false);
+  };
+
+  const deleteModifierGroup = async (id: string) => {
+    const { error } = await supabase.from("restaurant_modifier_groups").delete().eq("id", id);
+    if (error) toasts.error(error.message); else { setModifierGroups(modifierGroups.filter(g => g.id !== id)); toasts.success("Modifier group deleted"); }
+  };
+
+  const savePaymentMethod = async () => {
+    if (!paymentMethodName.trim()) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setSavingPaymentMethod(true);
+    try {
+      if (editingPaymentMethod) {
+        const { error } = await supabase.from("restaurant_payment_methods").update({ name: paymentMethodName, type: paymentMethodType, open_drawer: paymentMethodOpenDrawer, is_default: paymentMethodDefault, active: paymentMethodActive, updated_at: new Date().toISOString() }).eq("id", editingPaymentMethod.id);
+        if (error) throw error;
+        setPaymentMethods(paymentMethods.map(p => p.id === editingPaymentMethod.id ? { ...p, name: paymentMethodName, type: paymentMethodType, openDrawer: paymentMethodOpenDrawer, isDefault: paymentMethodDefault, active: paymentMethodActive } : p));
+      } else {
+        const { data, error } = await supabase.from("restaurant_payment_methods").insert({ store_id: storeId, name: paymentMethodName, type: paymentMethodType, open_drawer: paymentMethodOpenDrawer, is_default: paymentMethodDefault, active: paymentMethodActive }).select("*").maybeSingle();
+        if (error) throw error;
+        if (data) setPaymentMethods([...paymentMethods, data]);
+      }
+      toasts.success(editingPaymentMethod ? "Payment method updated" : "Payment method added");
+      setPaymentMethodName(""); setPaymentMethodType(0); setPaymentMethodOpenDrawer(false); setPaymentMethodDefault(false); setPaymentMethodActive(true); setEditingPaymentMethod(null);
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save payment method"); }
+    setSavingPaymentMethod(false);
+  };
+
+  const deletePaymentMethod = async (id: string) => {
+    const { error } = await supabase.from("restaurant_payment_methods").delete().eq("id", id);
+    if (error) toasts.error(error.message); else { setPaymentMethods(paymentMethods.filter(p => p.id !== id)); toasts.success("Payment method deleted"); }
+  };
+
+  // Call loadRestaurantData after main load
+  useEffect(() => { if ((isRestaurant || isHospitality || isMechanic || isServices) && !loading) loadRestaurantData(); }, [isRestaurant, isHospitality, isMechanic, isServices, loading]);
 
   return (
     <div className="p-4 sm:p-6">
@@ -405,6 +595,222 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               } />
             )}
           </SectionCard>
+
+          {/* Restaurant-specific settings */}
+          {(isRestaurant || isHospitality || isMechanic || isServices) && (
+            <>
+              {/* Table Groups / Floors */}
+              <SectionCard title="Table Groups / Floors" isOpen={open === "tableGroups"} onToggle={() => setOpen(open === "tableGroups" ? "" : "tableGroups")}>
+                <p className="mb-3 text-sm text-ink-500">Organize tables into groups (e.g., floors, sections, areas). Each group can have its own receipt printer.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Group name" value={tableGroupName} onChange={(v) => setTableGroupName(v)} placeholder="e.g., Ground Floor, Terrace, VIP" />
+                  <div className="sm:col-span-2">
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={tableGroupActive} onChange={(e) => setTableGroupActive(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Active group</span>
+                    </label>
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button className="btn-primary" onClick={saveTableGroup} disabled={savingTableGroup || !tableGroupName.trim()}>
+                    {savingTableGroup ? <Spinner size={16} /> : null} {editingTableGroup ? "Update group" : "Add group"}
+                  </button>
+                  {editingTableGroup && <button className="btn" onClick={() => { setEditingTableGroup(null); setTableGroupName(""); setTableGroupActive(true); }}>Cancel</button>}
+                </div>
+                {tableGroups.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    {tableGroups.map((g) => (
+                      <div key={g.id} className="flex items-center justify-between p-3 rounded-lg border border-ink-200 bg-white">
+                        <div>
+                          <p className="font-medium">{g.name}</p>
+                          <p className="text-xs text-ink-500">{g.active ? "Active" : "Inactive"}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn btn-sm" onClick={() => { setEditingTableGroup(g); setTableGroupName(g.name); setTableGroupActive(g.active); }}>Edit</button>
+                          <button className="btn btn-sm border-red-300 text-red-600 hover:bg-red-50" onClick={() => deleteTableGroup(g.id)}>Delete</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+
+              {/* Kitchen Display */}
+              <SectionCard title="Kitchen Display" isOpen={open === "kitchenDisplay"} onToggle={() => setOpen(open === "kitchenDisplay" ? "" : "kitchenDisplay")}>
+                <p className="mb-3 text-sm text-ink-500">Configure kitchen display screens (KDS) for order routing. Each display can show specific courses.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Display name" value={kitchenDisplayName} onChange={(v) => setKitchenDisplayName(v)} placeholder="e.g., Hot Kitchen, Cold Kitchen, Bar" />
+                  <Field label="IP address" value={kitchenDisplayIP} onChange={(v) => setKitchenDisplayIP(v)} placeholder="192.168.1.x" />
+                  <div className="sm:col-span-2">
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={kitchenDisplayActive} onChange={(e) => setKitchenDisplayActive(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Active display</span>
+                    </label>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="label">Courses to show</span>
+                    <div className="flex flex-wrap gap-2 mt-1">
+                      {courses.map((c) => (
+                        <label key={c.id} className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-ink-200 text-sm">
+                          <input type="checkbox" checked={kitchenDisplayCourses.includes(c.id)} onChange={(e) => e.target.checked ? setKitchenDisplayCourses([...kitchenDisplayCourses, c.id]) : setKitchenDisplayCourses(kitchenDisplayCourses.filter((id) => id !== c.id))} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                          {c.name}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button className="btn-primary" onClick={saveKitchenDisplay} disabled={savingKitchenDisplay || !kitchenDisplayName.trim()}>
+                    {savingKitchenDisplay ? <Spinner size={16} /> : null} {editingKitchenDisplay ? "Update display" : "Add display"}
+                  </button>
+                  {editingKitchenDisplay && <button className="btn" onClick={() => { setEditingKitchenDisplay(null); setKitchenDisplayName(""); setKitchenDisplayIP(""); setKitchenDisplayActive(true); setKitchenDisplayCourses([]); }}>Cancel</button>}
+                </div>
+                {kitchenDisplays.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    {kitchenDisplays.map((d) => (
+                      <div key={d.id} className="flex items-center justify-between p-3 rounded-lg border border-ink-200 bg-white">
+                        <div>
+                          <p className="font-medium">{d.name}</p>
+                          <p className="text-xs text-ink-500">IP: {d.ip || "Not set"} · Courses: {d.courses?.join(", ") || "All"}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn btn-sm" onClick={() => { setEditingKitchenDisplay(d); setKitchenDisplayName(d.name); setKitchenDisplayIP(d.ip || ""); setKitchenDisplayActive(d.active); setKitchenDisplayCourses(d.courses || []); }}>Edit</button>
+                          <button className="btn btn-sm border-red-300 text-red-600 hover:bg-red-50" onClick={() => deleteKitchenDisplay(d.id)}>Delete</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+
+              {/* Courses */}
+              <SectionCard title="Course Routing" isOpen={open === "courses"} onToggle={() => setOpen(open === "courses" ? "" : "courses")}>
+                <p className="mb-3 text-sm text-ink-500">Define course sequences for kitchen ticket routing (e.g., Starters → Mains → Desserts). Each course can route to specific kitchen displays.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Course name" value={courseName} onChange={(v) => setCourseName(v)} placeholder="e.g., Starters, Mains, Desserts, Drinks" />
+                  <Field label="Prep time (min)" value={String(coursePrepTime)} onChange={(v) => setCoursePrepTime(Number(v) || 0)} />
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button className="btn-primary" onClick={saveCourse} disabled={savingCourse || !courseName.trim()}>
+                    {savingCourse ? <Spinner size={16} /> : null} {editingCourse ? "Update course" : "Add course"}
+                  </button>
+                  {editingCourse && <button className="btn" onClick={() => { setEditingCourse(null); setCourseName(""); setCoursePrepTime(0); }}>Cancel</button>}
+                </div>
+                {courses.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    {courses.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between p-3 rounded-lg border border-ink-200 bg-white">
+                        <div>
+                          <p className="font-medium">{c.name}</p>
+                          <p className="text-xs text-ink-500">Prep time: {c.prepTime} min</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn btn-sm" onClick={() => { setEditingCourse(c); setCourseName(c.name); setCoursePrepTime(c.prepTime); }}>Edit</button>
+                          <button className="btn btn-sm border-red-300 text-red-600 hover:bg-red-50" onClick={() => deleteCourse(c.id)}>Delete</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+
+              {/* Modifiers */}
+              <SectionCard title="Modifiers & Add-ons" isOpen={open === "modifiers"} onToggle={() => setOpen(open === "modifiers" ? "" : "modifiers")}>
+                <p className="mb-3 text-sm text-ink-500">Create modifier groups (e.g., Drink options, Toppings) with required/optional selections and price adjustments.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Group name" value={modifierGroupName} onChange={(v) => setModifierGroupName(v)} placeholder="e.g., Drink options, Pizza toppings" />
+                  <div className="sm:col-span-2 flex flex-wrap gap-2">
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={modifierGroupMinQty} onChange={(e) => setModifierGroupMinQty(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Require min 1 selection</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={modifierGroupMaxQty} onChange={(e) => setModifierGroupMaxQty(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Limit to max 1 selection</span>
+                    </label>
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button className="btn-primary" onClick={saveModifierGroup} disabled={savingModifierGroup || !modifierGroupName.trim()}>
+                    {savingModifierGroup ? <Spinner size={16} /> : null} {editingModifierGroup ? "Update group" : "Add group"}
+                  </button>
+                  {editingModifierGroup && <button className="btn" onClick={() => { setEditingModifierGroup(null); setModifierGroupName(""); setModifierGroupMinQty(false); setModifierGroupMaxQty(false); }}>Cancel</button>}
+                </div>
+                {modifierGroups.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    {modifierGroups.map((g) => (
+                      <div key={g.id} className="flex items-center justify-between p-3 rounded-lg border border-ink-200 bg-white">
+                        <div>
+                          <p className="font-medium">{g.name}</p>
+                          <p className="text-xs text-ink-500">{g.minQty ? "Min 1" : "Optional"} · {g.maxQty ? "Max 1" : "Multiple"}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn btn-sm" onClick={() => { setEditingModifierGroup(g); setModifierGroupName(g.name); setModifierGroupMinQty(g.minQty); setModifierGroupMaxQty(g.maxQty); }}>Edit</button>
+                          <button className="btn btn-sm border-red-300 text-red-600 hover:bg-red-50" onClick={() => deleteModifierGroup(g.id)}>Delete</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+
+              {/* Payment Methods */}
+              <SectionCard title="Payment Methods" isOpen={open === "paymentMethods"} onToggle={() => setOpen(open === "paymentMethods" ? "" : "paymentMethods")}>
+                <p className="mb-3 text-sm text-ink-500">Configure payment types with drawer control, rounding, and default selection.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Name" value={paymentMethodName} onChange={(v) => setPaymentMethodName(v)} placeholder="e.g., Cash, Card, Mobile Money, Voucher" />
+                  <div>
+                    <span className="label">Type</span>
+                    <select className="input" value={paymentMethodType} onChange={(e) => setPaymentMethodType(Number(e.target.value))}>
+                      <option value={0}>Cash</option>
+                      <option value={1}>Card</option>
+                      <option value={2}>Cheque</option>
+                      <option value={3}>Bank Transfer</option>
+                      <option value={4}>Gift Card</option>
+                      <option value={5}>Member/Loyalty</option>
+                      <option value={6}>Other</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2 flex flex-wrap gap-2">
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={paymentMethodOpenDrawer} onChange={(e) => setPaymentMethodOpenDrawer(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Open drawer</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={paymentMethodDefault} onChange={(e) => setPaymentMethodDefault(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Default</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={paymentMethodActive} onChange={(e) => setPaymentMethodActive(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+                      <span className="text-sm text-ink-700">Active</span>
+                    </label>
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button className="btn-primary" onClick={savePaymentMethod} disabled={savingPaymentMethod || !paymentMethodName.trim()}>
+                    {savingPaymentMethod ? <Spinner size={16} /> : null} {editingPaymentMethod ? "Update method" : "Add method"}
+                  </button>
+                  {editingPaymentMethod && <button className="btn" onClick={() => { setEditingPaymentMethod(null); setPaymentMethodName(""); setPaymentMethodType(0); setPaymentMethodOpenDrawer(false); setPaymentMethodDefault(false); setPaymentMethodActive(true); }}>Cancel</button>}
+                </div>
+                {paymentMethods.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    {paymentMethods.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between p-3 rounded-lg border border-ink-200 bg-white">
+                        <div>
+                          <p className="font-medium">{p.name}</p>
+                          <p className="text-xs text-ink-500">Type: {["Cash","Card","Cheque","Bank Transfer","Gift Card","Member","Other"][p.type] || p.type} · {p.openDrawer ? "Opens drawer" : "No drawer"} · {p.isDefault ? "Default" : ""}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn btn-sm" onClick={() => { setEditingPaymentMethod(p); setPaymentMethodName(p.name); setPaymentMethodType(p.type); setPaymentMethodOpenDrawer(p.openDrawer); setPaymentMethodDefault(p.isDefault); setPaymentMethodActive(p.active); }}>Edit</button>
+                          <button className="btn btn-sm border-red-300 text-red-600 hover:bg-red-50" onClick={() => deletePaymentMethod(p.id)}>Delete</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+            </>
+          )}
 
           {/* Other */}
           <SectionCard title="Other" isOpen={open === "other"} onToggle={() => setOpen(open === "other" ? "" : "other")}>
