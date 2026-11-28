@@ -1,7 +1,15 @@
-import { db } from "../db";
+import { db, newId } from "../db";
 import { supabase } from "../supabase";
 import { getDeviceId } from "../device";
-import { makeOp } from "../sync/queue";
+import { enqueueOp, makeOp } from "../sync/queue";
+import type {
+  CompanySettings,
+  InventoryLocation,
+  MmConfig,
+  OtherSettings,
+  PrinterSettings,
+  ZraConfig,
+} from "../types";
 
 const EMPTY = {
   enabled: false,
