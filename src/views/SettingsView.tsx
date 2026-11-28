@@ -493,7 +493,23 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               <PrinterSection printer={printer} setPrinter={setPrinter} toasts={toasts} onSave={savePrinter} saving={savingPrinter} />
             ) : (
               <EmptyState title="No printer configured" description="Set up a receipt printer to issue printed receipts." action={
-                <button className="btn-primary" onClick={() => setPrinter({ id: "", connection_type: "usb", printer_name: "", paper_width: 80, ip_address: "", port: 9100, copies: 1, footer_text: "", auto_print: false, font_size: "medium", show_logo: true, show_cashier_name: true, show_tax_breakdown: true, show_barcode: false, header_alignment: "center", line_spacing: "normal", margin: 0, show_company_name: true, show_company_address: true, show_company_tin: true, show_company_phone: false, show_customer_name: true, show_payment_method: true, show_change: true, show_receipt_number: true, show_datetime: true, bluetooth_device_id: null, bluetooth_device_name: null, last_tested_at: null, last_test_result: null, created_at: "", updated_at: "" })}>Add printer</button>
+                <button className="btn-primary" onClick={() => setPrinter({
+            id: "", connection_type: "usb", printer_name: "", paper_width: 80,
+            ip_address: "", port: 9100, copies: 1, footer_text: "",
+            auto_print: false, font_size: "medium", show_logo: true,
+            show_cashier_name: true, show_tax_breakdown: true,
+            show_barcode: false, header_alignment: "center",
+            line_spacing: "normal", margin: 0, show_company_name: true,
+            show_company_address: true, show_company_tin: true,
+            show_company_phone: false, show_customer_name: true,
+            show_payment_method: true, show_change: true,
+            show_receipt_number: true, show_datetime: true,
+            bluetooth_device_id: null, bluetooth_device_name: null,
+            last_tested_at: null, last_test_result: null,
+            header_text: "", beep_on_print: false, open_drawer: false,
+            cut_paper: true, kitchen_printer_name: "", kitchen_auto_print: false,
+            created_at: "", updated_at: ""
+          })}>Add printer</button>
               } />
             )}
           </SectionCard>
