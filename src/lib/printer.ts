@@ -3,6 +3,9 @@ import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
 import { getActiveStoreId } from "./activeStore";
 import { cacheConfig, readCachedConfig, settingsOffline } from "./repo/settings";
+import type { DesktopPrinterInfo } from "../types/desktop";
+
+export type { DesktopPrinterInfo } from "../types/desktop";
 
 export interface ConnectionTestResult {
   ok: boolean;
@@ -92,6 +95,12 @@ export function defaultPrinterSettings(): PrinterSettings {
     bluetooth_device_name: null,
     last_tested_at: null,
     last_test_result: null,
+    header_text: "",
+    beep_on_print: false,
+    open_drawer: false,
+    cut_paper: true,
+    kitchen_printer_name: "",
+    kitchen_auto_print: false,
     created_at: "",
     updated_at: "",
   };
@@ -507,6 +516,97 @@ export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Desktop raw ESC/POS transport
+// ---------------------------------------------------------------------------
+//
+// The desktop shell can write raw ESC/POS bytes straight to a LAN printer
+// (TCP 9100) or to a Windows print queue (RAW datatype). That is the same
+// transport the WnO POS driver layer uses, and it is what makes thermal
+// receipt printing work without going through the system print dialog.
+
+function desktopBridge() {
+  return typeof window !== "undefined" ? window.pos : undefined;
+}
+
+export function isDesktopRawSupported(): boolean {
+  return Boolean(desktopBridge()?.printRaw);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/** Installed Windows print queues, for the USB printer picker. */
+export async function listDesktopPrinters(): Promise<DesktopPrinterInfo[]> {
+  const bridge = desktopBridge();
+  if (!bridge?.listPrinters) return [];
+  try {
+    return await bridge.listPrinters();
+  } catch {
+    return [];
+  }
+}
+
+async function printViaDesktopRaw(
+  printer: PrinterSettings,
+  label: string,
+  bytes: Uint8Array,
+): Promise<ConnectionTestResult | null> {
+  const bridge = desktopBridge();
+  if (!bridge?.printRaw) return null;
+
+  const isNetwork = printer.connection_type === "network";
+  const printerName = printer.printer_name.trim();
+
+  if (isNetwork && !printer.ip_address.trim()) {
+    return { ok: false, message: "Enter the printer IP address first" };
+  }
+  if (!isNetwork && !printerName) {
+    return {
+      ok: false,
+      message: "Choose an installed printer first",
+      detail: "Open Settings → Printer and pick the Windows print queue for this printer.",
+    };
+  }
+
+  try {
+    const result = await bridge.printRaw({
+      transport: isNetwork ? "network" : "usb",
+      host: isNetwork ? printer.ip_address.trim() : undefined,
+      port: isNetwork ? printer.port || 9100 : undefined,
+      printerName: isNetwork ? undefined : printerName,
+      data: bytesToBase64(bytes),
+    });
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+        detail: result.detail,
+        fallbackAvailable: true,
+      };
+    }
+
+    return {
+      ok: true,
+      message: `Printed ${label} via ${isNetwork ? "network" : "USB"}`,
+      detail: result.message,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Raw printing failed",
+      fallbackAvailable: true,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Connection tests
 // ---------------------------------------------------------------------------
 
@@ -526,6 +626,37 @@ export async function testConnection(printer: PrinterSettings): Promise<Connecti
 }
 
 async function testUSB(printer: PrinterSettings): Promise<ConnectionTestResult> {
+  const bridge = desktopBridge();
+
+  // Desktop: a USB thermal printer is an installed Windows queue. Sending raw
+  // bytes through the spooler is far more reliable than the WebUSB path.
+  if (bridge?.listPrinters) {
+    const name = printer.printer_name.trim();
+    if (!name) {
+      return {
+        ok: false,
+        message: "Choose an installed printer first",
+        detail: "Pick the printer from the list, then test again.",
+      };
+    }
+    const printers = await listDesktopPrinters();
+    const match = printers.find(
+      (p) => p.name.toLowerCase() === name.toLowerCase() || p.displayName.toLowerCase() === name.toLowerCase(),
+    );
+    if (!match) {
+      return {
+        ok: false,
+        message: `"${name}" is not installed on this computer`,
+        detail: "Install the printer driver in Windows, then refresh the printer list.",
+      };
+    }
+    return {
+      ok: true,
+      message: `Windows printer found: ${match.displayName}`,
+      detail: "Print a test receipt to verify the paper width and ESC/POS settings.",
+    };
+  }
+
   if (typeof navigator === "undefined" || !("usb" in navigator)) {
     return {
       ok: false,
@@ -560,9 +691,24 @@ async function testNetwork(printer: PrinterSettings): Promise<ConnectionTestResu
   const port = printer.port || 9100;
   if (!ip) return { ok: false, message: "Enter the printer IP address first" };
 
-  // Browser JavaScript cannot open a raw TCP socket. This check only sees
-  // whether the printer answers an HTTP request; it cannot prove raw port 9100
-  // printing works. The browser print dialog is still the actual print path.
+  const bridge = desktopBridge();
+  if (bridge?.testRaw) {
+    try {
+      const result = await bridge.testRaw({ host: ip, port });
+      return {
+        ok: result.ok,
+        message: result.message,
+        detail: result.ok
+          ? "The raw printing port is reachable. Print a test receipt to verify the paper width and ESC/POS settings."
+          : result.detail ?? "Check that the printer is powered on, on the same network, and that raw port 9100 is enabled.",
+      };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : "Could not reach the printer" };
+    }
+  }
+
+  // Browser fallback: an HTTP probe only proves the host is up; it cannot
+  // prove raw port 9100 printing works.
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
@@ -792,6 +938,7 @@ export function buildReceiptHTML(
     @media print { html, body { width: ${width}mm; } body { padding: 3mm ${4 + margin}mm; } }
   </style></head><body>
     <div class="header">
+      ${printer.header_text?.trim() ? `<div class="sm">${escapeHtml(printer.header_text.trim())}</div>` : ""}
       ${printer.show_company_name ? `<div class="bold lg">${escapeHtml(brand)}</div>` : ""}
       ${printer.show_company_address ? `<div class="sm">${escapeHtml(data.companyAddress || "Lusaka, Zambia")}</div>` : ""}
       ${printer.show_company_phone && data.companyPhone ? `<div class="sm">Tel: ${escapeHtml(data.companyPhone)}</div>` : ""}
@@ -884,6 +1031,8 @@ interface EscPosBuilder {
   doubleHeight: (value: boolean) => void;
   feed: (lines?: number) => void;
   cut: () => void;
+  beep: () => void;
+  drawer: () => void;
   raster: (raster: RasterImage) => void;
 }
 
@@ -920,6 +1069,11 @@ function createEscPosBuilder(printer: PrinterSettings): EscPosBuilder {
     feed(3);
     push([0x1d, 0x56, 0x00]);
   };
+  // ESC B n t: buzzer command supported by the generic ESC/POS controllers
+  // (and ignored harmlessly by printers that do not have one).
+  const beep = () => push([0x1b, 0x42, 0x03, 0x02]);
+  // ESC p m t1 t2: cash drawer kick on pin 2.
+  const drawer = () => push([0x1b, 0x70, 0x00, 0x19, 0xfa]);
   const raster = (image: RasterImage) => {
     push([
       0x1d,
@@ -934,7 +1088,7 @@ function createEscPosBuilder(printer: PrinterSettings): EscPosBuilder {
     push(image.data);
   };
 
-  return { chunks, push, text, line, row, divider, align, bold, doubleHeight, feed, cut, raster };
+  return { chunks, push, text, line, row, divider, align, bold, doubleHeight, feed, cut, beep, drawer, raster };
 }
 
 function buildReceiptBody(
@@ -950,7 +1104,11 @@ function buildReceiptBody(
   builder.push([0x1b, 0x40]); // Initialise printer.
   builder.push([0x1b, 0x74, 0x00]); // PC437 code page.
   builder.push([0x1b, 0x33, printer.line_spacing === "compact" ? 24 : printer.line_spacing === "spacious" ? 40 : 30]);
+  if (printer.beep_on_print) builder.beep();
   builder.align(printer.header_alignment === "left" || printer.header_alignment === "right" ? printer.header_alignment : "center");
+  if (printer.header_text?.trim()) {
+    for (const headerLine of wrapText(printer.header_text, width)) builder.line(headerLine);
+  }
   if (printer.show_company_name) {
     builder.bold(true);
     builder.doubleHeight(true);
@@ -1034,7 +1192,8 @@ function buildReceiptBody(
     builder.line(footerLine);
   }
   builder.feed(2);
-  builder.cut();
+  if (printer.open_drawer && data.paymentMethod === "cash") builder.drawer();
+  if (printer.cut_paper !== false) builder.cut();
 }
 
 async function qrDataUrlToRaster(dataUrl: string, printer: PrinterSettings): Promise<RasterImage | null> {
@@ -1208,6 +1367,13 @@ export async function printReceipt(
     });
   }
 
+  if (!options.forceBrowser && (printer.connection_type === "usb" || printer.connection_type === "network")) {
+    const qrRaster = options.qrDataUrl ? await qrDataUrlToRaster(options.qrDataUrl, printer) : null;
+    const bytes = buildReceiptEscPos(data, printer, qrRaster);
+    const raw = await printViaDesktopRaw(printer, "receipt", bytes);
+    if (raw) return raw;
+  }
+
   return printViaBrowser(buildReceiptHTML(data, printer, options.qrDataUrl));
 }
 
@@ -1218,6 +1384,11 @@ export async function printTestReceipt(printer: PrinterSettings): Promise<Connec
 
   if (printer.connection_type === "none") {
     return { ok: false, message: "Select a printer connection type first." };
+  }
+
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(printer, "test receipt", buildTestReceiptEscPos(printer));
+    if (raw) return raw;
   }
 
   return printViaBrowser(buildTestReceiptHTML(printer));

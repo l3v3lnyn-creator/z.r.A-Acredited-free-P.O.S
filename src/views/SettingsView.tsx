@@ -6,7 +6,7 @@ import { testZraConnection } from "../lib/zra";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
-import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported } from "../lib/printer";
+import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, isDesktopRawSupported, listDesktopPrinters, type DesktopPrinterInfo } from "../lib/printer";
 import { useBusinessMode } from "../hooks/useBusinessMode";
 import { getActiveStoreId } from "../lib/activeStore";
 import {
@@ -1214,9 +1214,27 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
   const [printingTest, setPrintingTest] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string; detail?: string } | null>(null);
+  const [desktopPrinters, setDesktopPrinters] = useState<DesktopPrinterInfo[]>([]);
+  const [loadingPrinters, setLoadingPrinters] = useState(false);
 
   const btSupported = isBluetoothSupported();
   const usbSupported = isWebUSBSupported();
+  const rawSupported = isDesktopRawSupported();
+
+  const refreshPrinters = async () => {
+    if (!rawSupported) return;
+    setLoadingPrinters(true);
+    try {
+      setDesktopPrinters(await listDesktopPrinters());
+    } finally {
+      setLoadingPrinters(false);
+    }
+  };
+
+  useEffect(() => {
+    if (rawSupported && printer.connection_type === "usb") void refreshPrinters();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawSupported, printer.connection_type]);
 
   async function handleTestConnection() {
     setTesting(true);
@@ -1283,6 +1301,44 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
         </div>
         <Field label="Printer name" value={printer.printer_name} onChange={(v) => setPrinter({ ...printer, printer_name: v })} />
 
+        {printer.connection_type === "usb" && rawSupported && (
+          <div className="sm:col-span-2 rounded-lg border border-ink-200 bg-white p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-ink-800">Installed Windows printer</p>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Receipts are sent as raw ESC/POS to this print queue, so the driver never reformats them.
+                </p>
+              </div>
+              <button
+                onClick={refreshPrinters}
+                disabled={loadingPrinters}
+                className="btn flex-shrink-0 border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+              >
+                {loadingPrinters ? <Spinner size={14} /> : null}
+                Refresh
+              </button>
+            </div>
+            <select
+              className="input mt-2"
+              value={desktopPrinters.some((p) => p.name === printer.printer_name || p.displayName === printer.printer_name) ? printer.printer_name : ""}
+              onChange={(e) => setPrinter({ ...printer, printer_name: e.target.value })}
+            >
+              <option value="">{desktopPrinters.length ? "Select a printer…" : "No printers found"}</option>
+              {desktopPrinters.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.displayName}{p.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+            {!desktopPrinters.length && (
+              <p className="mt-2 text-xs text-amber-700">
+                No Windows printers were found. Install the printer driver, then tap Refresh.
+              </p>
+            )}
+          </div>
+        )}
+
         {printer.connection_type === "bluetooth" && (
           <div className="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
             <div className="flex items-center justify-between gap-3">
@@ -1308,7 +1364,7 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           </div>
         )}
 
-        {printer.connection_type === "usb" && !usbSupported && (
+        {printer.connection_type === "usb" && !rawSupported && !usbSupported && (
           <div className="sm:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
             <p className="text-xs text-amber-700">WebUSB is not supported in this browser. Use Chrome or Edge on desktop to connect USB thermal printers. On mobile, switch to Bluetooth or Network connection.</p>
           </div>
@@ -1348,8 +1404,8 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           )}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
-          {printer.connection_type !== "network" && (
-            <button onClick={handleTestConnection} disabled={testing || printer.connection_type === "none"} className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50">
+          {printer.connection_type !== "none" && (
+            <button onClick={handleTestConnection} disabled={testing} className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50">
               {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
             </button>
           )}
@@ -1358,7 +1414,11 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           </button>
         </div>
         {printer.connection_type === "network" && (
-          <p className="mt-2 text-[11px] text-ink-500">Network printers are sent through the Android/browser print service. Use <span className="font-medium">Print test receipt</span> to verify the queue.</p>
+          <p className="mt-2 text-[11px] text-ink-500">
+            {rawSupported
+              ? "Receipts are sent as raw ESC/POS straight to the printer on TCP port 9100, without the system print dialog."
+              : "Network printers are sent through the browser/Android print service. Use Print test receipt to verify the queue."}
+          </p>
         )}
         {testResult && (
           <div className={`mt-2 rounded-md p-2 text-xs ${testResult.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
