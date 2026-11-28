@@ -8,7 +8,7 @@ import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
 import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported } from "../lib/printer";
 import { getActiveStoreId } from "../lib/activeStore";
-import { useBusinessMode } from "../hooks/useBusinessMode";
+import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
 type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
@@ -881,7 +881,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   <p className="text-sm text-ink-500">
                     Current sharing mode: <span className="font-semibold capitalize">{other.item_sharing_mode}</span>
                     {other.item_sharing_mode !== "shared" && other.default_environment_for_new_items && (
-                      <> · Default environment: <span className="font-semibold">{BUILT_IN_ENVS?.[other.default_environment_for_new_items]?.name || other.default_environment_for_new_items}</span></>
+                      <> · Default environment: <span className="font-semibold">{(BUILT_IN_ENVS as Record<string, { name: string }>)?.[other.default_environment_for_new_items]?.name || other.default_environment_for_new_items}</span></>
                     )}
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
