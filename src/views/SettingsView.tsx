@@ -715,24 +715,26 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   </div>
 );
 
-const CustomEnvModal = () => (
-  <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
-    <div className="space-y-4">
-      <Field label="Name" value={customName} onChange={setCustomName} />
-      <div>
-        <span className="label">Based on archetype</span>
-        <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
-          {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-        </select>
+function CustomEnvModal() {
+  return (
+    <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
+      <div className="space-y-4">
+        <Field label="Name" value={customName} onChange={setCustomName} />
+        <div>
+          <span className="label">Based on archetype</span>
+          <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
+            {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+        </div>
+        <Field label="Description" value={customDesc} onChange={setCustomDesc} />
+        <div className="flex justify-end gap-2">
+          <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
+          <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
+        </div>
       </div>
-      <Field label="Description" value={customDesc} onChange={setCustomDesc} />
-      <div className="flex justify-end gap-2">
-        <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
-        <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
-      </div>
-    </div>
-  </Modal>
-);
+    </Modal>
+  );
+}
 
 function ZraSection({ zra, setZra, toasts, onSave, saving, provider, setProvider, onToggleEnabled, savingToggle }: {
   zra: ZraConfig;
