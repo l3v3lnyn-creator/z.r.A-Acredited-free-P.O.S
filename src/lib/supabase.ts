@@ -34,6 +34,25 @@ export const supabase = createClient(url, anon, {
   auth: { persistSession: true },
   global: { fetch: fetchWithTimeout },
 });
+
+/**
+ * While the machine is offline, the auth client's background token refresh
+ * would keep firing requests that always fail and show up as
+ * "Failed to fetch" in DevTools. Pause it on `offline` and resume on `online`.
+ */
+if (typeof window !== "undefined") {
+  const syncAutoRefresh = () => {
+    try {
+      if (navigator.onLine === false) supabase.auth.stopAutoRefresh();
+      else supabase.auth.startAutoRefresh();
+    } catch {
+      /* auth client not ready yet */
+    }
+  };
+  window.addEventListener("offline", syncAutoRefresh);
+  window.addEventListener("online", syncAutoRefresh);
+  syncAutoRefresh();
+}
 export const SUPABASE_URL = url;
 export const FUNCTIONS_URL = `${url}/functions/v1`;
 export const ANON_KEY = anon;
