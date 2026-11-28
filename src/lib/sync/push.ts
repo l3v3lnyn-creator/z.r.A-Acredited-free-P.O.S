@@ -42,7 +42,12 @@ async function applyLocalSuccess(storeId: string, entity: string, entityId: stri
     for (const row of rows) {
       const value = row.value as { id?: string } | null;
       if (value && value.id === entityId) {
-        await db.settings.put({ ...row, value: { ...value, updated_at: ts } });
+        const nextValue = { ...value, updated_at: ts };
+        // The server is unique per store, so it may already own this row with
+        // a different id. Adopt the canonical id so later edits keep updating
+        // the same record instead of creating another one.
+        if (result.server_id) nextValue.id = result.server_id;
+        await db.settings.put({ ...row, value: nextValue });
       }
     }
   }

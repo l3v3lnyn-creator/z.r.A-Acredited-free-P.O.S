@@ -64,7 +64,7 @@ BEGIN
     SELECT string_agg(format('%I = excluded.%I', key, key), ', ' ORDER BY ord)
       INTO v_sets
     FROM jsonb_object_keys(v_data) WITH ORDINALITY AS t(key, ord)
-    WHERE key NOT IN ('id', 'created_at', 'updated_at');
+    WHERE key NOT IN ('id', 'store_id', 'created_at', 'updated_at');
 
     IF v_sets IS NULL THEN
       v_sets := 'updated_at = now()';
@@ -75,10 +75,11 @@ BEGIN
     EXECUTE format(
       'INSERT INTO public.%I AS target (%s)
        SELECT %s FROM jsonb_populate_record(null::public.%I, $1)
-       ON CONFLICT (id) DO UPDATE SET %s
-       WHERE target.store_id = $2',
+       ON CONFLICT (store_id) DO UPDATE SET %s
+       WHERE target.store_id = $2
+       RETURNING id',
       v_table, v_cols, v_cols, v_table, v_sets
-    ) USING v_data, p_store_id;
+    ) INTO v_id USING v_data, p_store_id;
 
     RETURN jsonb_build_object('status', 'applied', 'server_id', v_id, 'server_updated_at', now());
   END IF;
