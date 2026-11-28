@@ -172,28 +172,46 @@ export async function refreshSettings(storeId: string): Promise<SettingsSnapshot
 
     const snapshot = await readCachedSettings(storeId);
 
-    if (!zraRes.error && zraRes.data) {
+    // Do not clobber rows that still have an unsynced local edit: the server
+    // copy is older until the outbox uploads.
+    const pending = await db.outbox
+      .where({ store_id: storeId })
+      .filter((o) => o.status !== "done")
+      .toArray();
+    const lockedTables = new Set<string>();
+    const lockedLocations = new Set<string>();
+    for (const op of pending) {
+      if (op.entity === "setting") {
+        const table = (op.payload as { table?: string } | null)?.table;
+        if (table) lockedTables.add(table);
+      } else if (op.entity === "location") {
+        lockedLocations.add(op.entity_id);
+      }
+    }
+
+    if (!zraRes.error && zraRes.data && !lockedTables.has("zra_config")) {
       snapshot.zra = zraRes.data as ZraConfig;
       await cacheConfig(storeId, "zra_config", snapshot.zra);
     }
-    if (!mmRes.error && mmRes.data) {
+    if (!mmRes.error && mmRes.data && !lockedTables.has("mobile_money_config")) {
       snapshot.mm = mmRes.data as MmConfig;
       await cacheConfig(storeId, "mobile_money_config", snapshot.mm);
     }
-    if (!coRes.error && coRes.data) {
+    if (!coRes.error && coRes.data && !lockedTables.has("company_settings")) {
       snapshot.company = coRes.data as CompanySettings;
       await cacheConfig(storeId, "company_settings", snapshot.company);
     }
-    if (!prRes.error && prRes.data) {
+    if (!prRes.error && prRes.data && !lockedTables.has("printer_settings")) {
       snapshot.printer = prRes.data as PrinterSettings;
       await cacheConfig(storeId, "printer_settings", snapshot.printer);
     }
-    if (!otRes.error && otRes.data) {
+    if (!otRes.error && otRes.data && !lockedTables.has("other_settings")) {
       snapshot.other = otRes.data as OtherSettings;
       await cacheConfig(storeId, "other_settings", snapshot.other);
     }
     if (!locRes.error && Array.isArray(locRes.data)) {
       for (const row of locRes.data as InventoryLocation[]) {
+        if (lockedLocations.has(row.id)) continue;
         await db.locations.put({ ...row, store_id: storeId });
       }
       snapshot.locations = await readCachedLocations(storeId);
