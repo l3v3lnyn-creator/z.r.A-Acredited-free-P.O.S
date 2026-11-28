@@ -711,7 +711,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
           )}
         </div>
 
-        {showCustomModal && (
+        {/* showCustomModal && (
           <Modal open={true} onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
             <div className="space-y-4">
               <Field label="Name" value={customName} onChange={setCustomName} placeholder="e.g. Hardware Store, Clinic, Car Wash" />
@@ -737,7 +737,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               </div>
             </div>
           </Modal>
-        )}
+        )*/}
       </div>
     </div>
   );
