@@ -1,6 +1,8 @@
 import type { PrinterSettings } from "./types";
 import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
+import { getActiveStoreId } from "./activeStore";
+import { cacheConfig, readCachedConfig, settingsOffline } from "./repo/settings";
 
 export interface ConnectionTestResult {
   ok: boolean;
@@ -477,15 +479,31 @@ function withBluetoothLock<T>(task: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------
 
 export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
-  const { data, error } = await supabase
-    .from("printer_settings")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const storeId = getActiveStoreId();
+  if (!storeId) return null;
 
-  if (error) throw new Error(error.message);
-  return (data as PrinterSettings | null) ?? null;
+  // Cache-first so receipt printing keeps its settings when offline.
+  const cached = await readCachedConfig<PrinterSettings>(storeId, "printer_settings");
+  if (settingsOffline()) return cached;
+
+  try {
+    const { data, error } = await supabase
+      .from("printer_settings")
+      .select("*")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) return cached;
+    if (data) {
+      await cacheConfig(storeId, "printer_settings", data);
+      return data as PrinterSettings;
+    }
+    return cached;
+  } catch {
+    return cached;
+  }
 }
 
 // ---------------------------------------------------------------------------

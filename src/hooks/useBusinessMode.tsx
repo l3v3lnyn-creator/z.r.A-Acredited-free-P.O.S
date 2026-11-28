@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../lib/supabase";
+import { readCachedConfig } from "../lib/repo/settings";
+import type { OtherSettings } from "../lib/types";
 
 export type BusinessMode = "retail" | "restaurant" | "hospitality";
 
@@ -50,17 +52,40 @@ export function BusinessModeProvider({ children, storeId }: { children: ReactNod
     }
 
     setModeState("retail");
-    supabase
-      .from("other_settings")
-      .select("business_mode")
-      .eq("store_id", storeId)
-      .maybeSingle()
-      .then(({ data }) => {
+    void (async () => {
+      // Prefer the locally cached store settings so an offline launch keeps
+      // the saved environment instead of silently reverting to retail.
+      try {
+        const cached = await readCachedConfig<OtherSettings>(storeId, "other_settings");
+        if (cancelled) return;
+        if (isBusinessMode(cached?.business_mode)) {
+          setModeState(cached.business_mode);
+          loadedStore.current = storeId;
+          return;
+        }
+      } catch {
+        /* ignore cache errors */
+      }
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        if (!cancelled) loadedStore.current = storeId;
+        return;
+      }
+
+      try {
+        const { data } = await supabase
+          .from("other_settings")
+          .select("business_mode")
+          .eq("store_id", storeId)
+          .maybeSingle();
         if (cancelled) return;
         const saved = (data as { business_mode?: string | null } | null)?.business_mode;
         setModeState(isBusinessMode(saved) ? saved : "retail");
         loadedStore.current = storeId;
-      });
+      } catch {
+        if (!cancelled) loadedStore.current = storeId;
+      }
+    })();
 
     return () => { cancelled = true; };
   }, [storeId]);

@@ -217,7 +217,9 @@ export type OutboxEntity =
   | "menu_item"
   | "menu_category"
   | "table"
-  | "cash_tx";
+  | "cash_tx"
+  | "location"
+  | "setting";
 
 export interface OutboxOp {
   op_id: string;

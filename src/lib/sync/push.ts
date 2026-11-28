@@ -17,7 +17,7 @@ interface ServerOpResult {
   error?: string;
 }
 
-async function applyLocalSuccess(entity: string, entityId: string, result: ServerOpResult): Promise<void> {
+async function applyLocalSuccess(storeId: string, entity: string, entityId: string, result: ServerOpResult): Promise<void> {
   const ts = result.server_updated_at ?? new Date().toISOString();
   const patch = { updated_at: ts } as Record<string, unknown>;
 
@@ -33,6 +33,18 @@ async function applyLocalSuccess(entity: string, entityId: string, result: Serve
     await db.menu_categories.update(entityId, patch);
   } else if (entity === "table") {
     await db.restaurant_tables.update(entityId, patch);
+  } else if (entity === "location") {
+    await db.locations.update(entityId, patch);
+  } else if (entity === "setting") {
+    // Settings are cached by table name, not row id, so locate the cached row
+    // whose value carries this id and stamp it with the server timestamp.
+    const rows = await db.settings.where({ store_id: storeId }).toArray();
+    for (const row of rows) {
+      const value = row.value as { id?: string } | null;
+      if (value && value.id === entityId) {
+        await db.settings.put({ ...row, value: { ...value, updated_at: ts } });
+      }
+    }
   }
 }
 
@@ -95,7 +107,7 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
     if (!op) continue;
 
     if (result.status === "applied" || result.status === "duplicate") {
-      await applyLocalSuccess(op.entity, op.entity_id, result);
+      await applyLocalSuccess(storeId, op.entity, op.entity_id, result);
       await markDone([op.op_id]);
       pushed += 1;
       continue;
