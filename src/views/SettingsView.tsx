@@ -713,7 +713,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
       </div>
     </div>
   </div>
-);
+
 
 function CustomEnvModal() {
   return (
