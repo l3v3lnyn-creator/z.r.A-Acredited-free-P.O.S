@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../lib/supabase";
 
-export type BusinessMode = "retail" | "restaurant" | "hospitality";
+export type BuiltInBusinessMode = "retail" | "restaurant" | "hospitality" | "pharmacy" | "mechanic" | "services";
+export type BusinessMode = BuiltInBusinessMode | (string & {});
 
 const STORAGE_PREFIX = "pos.businessMode";
 
