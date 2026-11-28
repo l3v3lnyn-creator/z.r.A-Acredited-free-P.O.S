@@ -49,7 +49,11 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingOther, setSavingOther] = useState(false);
   const [open, setOpen] = useState<Section>("environment");
-  const { mode, setMode } = useBusinessMode();
+  const { mode, setMode, customEnvironments, saveCustomEnv, deleteCustomEnv, getEnvMeta } = useBusinessMode();
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [customName, setCustomName] = useState("");
+  const [customArchetype, setCustomArchetype] = useState<BuiltInBusinessMode>("retail");
+  const [customDesc, setCustomDesc] = useState("");
 
   const applySnapshot = (snapshot: SettingsSnapshot) => {
     setZra(snapshot.zra);
@@ -91,15 +95,60 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     }
   };
 
-  const chooseMode = (next: "retail" | "restaurant" | "hospitality") => {
+  const chooseMode = (next: string) => {
     if (next === mode) return;
     setMode(next);
     void saveBusinessMode(next);
   };
 
-  const modeLabel = mode === "retail" ? "Retail" : mode === "restaurant" ? "Restaurant" : "Hospitality";
+  const currentMeta = getEnvMeta(mode);
+  const modeLabel = currentMeta.name;
 
-  const load = async () => {
+  const handleCreateCustom = async () => {
+    if (!customName.trim()) { toasts.error("Enter a name for the environment"); return; }
+    const archetype = BUILT_IN_ENVS[customArchetype];
+    const id = `custom_${Date.now()}`;
+    const env: CustomEnvironment = {
+      id,
+      name: customName.trim(),
+      archetype: customArchetype,
+      theme: customArchetype,
+      description: customDesc.trim() || `Custom ${customName} environment based on ${archetype.name}.`,
+      itemLabel: archetype.itemLabel,
+      categoryLabel: archetype.categoryLabel,
+      locationLabel: archetype.locationLabel,
+      ticketLabel: archetype.ticketLabel,
+      enableBarcodes: archetype.id === "retail" || archetype.id === "pharmacy",
+      enableKitchen: archetype.id === "restaurant" || archetype.id === "hospitality",
+      enableFloor: archetype.id === "restaurant" || archetype.id === "hospitality" || archetype.id === "mechanic",
+      enableExpiry: archetype.id === "pharmacy",
+      enableJobCards: archetype.id === "mechanic",
+      enableZra: true,
+      createdAt: new Date().toISOString(),
+    };
+    await saveCustomEnv(env);
+    setCustomName("");
+    setCustomDesc("");
+    setShowCustomModal(false);
+    toasts.success(`Created ${env.name}`);
+  };
+
+  const getEnvIcon = (modeId: string, archetype?: string) => {
+    const arch = archetype || (modeId in BUILT_IN_ENVS ? modeId : "retail");
+    if (arch === "retail") return <StoreIcon />;
+    if (arch === "restaurant") return <RestaurantIcon />;
+    if (arch === "hospitality") return <HospitalityIcon />;
+    if (arch === "pharmacy") return <PharmacyIcon />;
+    if (arch === "mechanic") return <MechanicIcon />;
+    if (arch === "services") return <ServicesIcon />;
+    return <StoreIcon />;
+  };
+
+  const allEnvs = [
+    ...Object.values(BUILT_IN_ENVS),
+    ...customEnvironments,
+  ];
+
     const storeId = getActiveStoreId();
     if (!storeId) {
       setLoading(false);
@@ -385,7 +434,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
         <div className="space-y-4 pb-8">
           {/* Environment */}
-          <SectionCard title="Environment" isOpen={open === "environment"} onToggle={() => setOpen(open === "environment" ? "" : "environment")}>
+          <SectionCard title="Environment & Business Hub" isOpen={open === "environment"} onToggle={() => setOpen(open === "environment" ? "" : "environment")}>
             <div className="relative overflow-hidden rounded-2xl bg-ink-950 p-5 shadow-2xl ring-1 ring-white/10 sm:p-6">
               {/* Ambient light + grid: purely decorative. */}
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(47,146,105,0.22),transparent_45%),radial-gradient(circle_at_bottom_right,rgba(224,137,11,0.18),transparent_45%)]" />
@@ -398,13 +447,23 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/60 backdrop-blur">
                     <SparkleIcon /> Workspace experience
                   </span>
-                  <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-white/70 backdrop-blur">
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                  <div className="flex items-center gap-2">
+                    {customEnvironments.some((e) => e.id === mode) && (
+                      <button
+                        onClick={() => deleteCustomEnv(mode)}
+                        className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                      >
+                        Delete custom
+                      </button>
+                    )}
+                    <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-white/70 backdrop-blur">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                      </span>
+                      Active: {modeLabel}
                     </span>
-                    Active: {modeLabel}
-                  </span>
+                  </div>
                 </div>
 
                 <h3 className="mt-4 text-2xl font-semibold tracking-tight text-white sm:text-[28px]">
@@ -414,40 +473,30 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   </span>
                 </h3>
                 <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-white/60">
-                  Choose the environment that matches how you sell. The register, navigation and tools adapt instantly.
+                  Choose the environment that matches how you sell. Each environment features distinctive color styling and adapted workflows.
                 </p>
 
-                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <EnvironmentCard
-                    selected={mode === "retail"}
-                    onSelect={() => chooseMode("retail")}
-                    theme="retail"
-                    title="Retail"
-                    subtitle="Store / shop checkout"
-                    description="A fast product-first register built for busy counters."
-                    features={["Barcode checkout", "Stock control", "Departments"]}
-                    icon={<StoreIcon />}
-                  />
-                  <EnvironmentCard
-                    selected={mode === "restaurant"}
-                    onSelect={() => chooseMode("restaurant")}
-                    theme="restaurant"
-                    title="Restaurant"
-                    subtitle="Table service & kitchen"
-                    description="A service-first flow that keeps tables and tickets moving."
-                    features={["Table service", "Kitchen display", "Course routing"]}
-                    icon={<RestaurantIcon />}
-                  />
-                  <EnvironmentCard
-                    selected={mode === "hospitality"}
-                    onSelect={() => chooseMode("hospitality")}
-                    theme="hospitality"
-                    title="Hospitality"
-                    subtitle="Hotels, lodges & venues"
-                    description="A guest-first workspace with front desk, floor service, menu and kitchen."
-                    features={["Front desk", "Floor service", "Menu & kitchen"]}
-                    icon={<HospitalityIcon />}
-                  />
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {allEnvs.map((env) => (
+                    <EnvironmentCard
+                      key={env.id}
+                      selected={mode === env.id}
+                      onSelect={() => chooseMode(env.id)}
+                      theme={env.theme}
+                      title={env.name}
+                      subtitle={env.id in BUILT_IN_ENVS ? BUILT_IN_ENVS[env.id as BuiltInBusinessMode].subtitle : "Custom environment"}
+                      description={env.description}
+                      features={env.id in BUILT_IN_ENVS ? BUILT_IN_ENVS[env.id as BuiltInBusinessMode].features : []}
+                      icon={getEnvIcon(env.id, env.archetype)}
+                    />
+                  ))}
+                  <button
+                    onClick={() => setShowCustomModal(true)}
+                    className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-white/10 bg-white/5 p-4 text-white/50 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+                    <span className="text-sm font-medium">Create custom environment</span>
+                  </button>
                 </div>
 
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 backdrop-blur">
@@ -665,6 +714,25 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     </div>
   );
 }
+
+{showCustomModal && (
+  <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
+    <div className="space-y-4">
+      <Field label="Name" value={customName} onChange={setCustomName} />
+      <div>
+        <span className="label">Based on archetype</span>
+        <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
+          {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+        </select>
+      </div>
+      <Field label="Description" value={customDesc} onChange={setCustomDesc} />
+      <div className="flex justify-end gap-2">
+        <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
+        <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
+      </div>
+    </div>
+  </Modal>
+)}
 
 function ZraSection({ zra, setZra, toasts, onSave, saving, provider, setProvider, onToggleEnabled, savingToggle }: {
   zra: ZraConfig;

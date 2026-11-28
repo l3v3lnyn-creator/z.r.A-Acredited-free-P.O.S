@@ -10,6 +10,7 @@ export interface CustomEnvironment {
   id: string;
   name: string;
   archetype: BuiltInBusinessMode;
+  theme: BuiltInBusinessMode;
   description: string;
   itemLabel: string;
   categoryLabel: string;
@@ -38,6 +39,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
   description: string;
   features: string[];
   archetype: BuiltInBusinessMode;
+  theme: BuiltInBusinessMode;
   itemLabel: string;
   categoryLabel: string;
   locationLabel: string;
@@ -50,6 +52,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "A fast product-first register built for busy counters, barcode scanning, and stock control.",
     features: ["Barcode checkout", "Stock control", "Departments"],
     archetype: "retail",
+    theme: "retail",
     itemLabel: "Product",
     categoryLabel: "Department",
     locationLabel: "Location",
@@ -62,6 +65,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "A service-first workflow that keeps dining tables, course routing, and kitchen tickets moving.",
     features: ["Table service", "Kitchen display", "Course routing"],
     archetype: "restaurant",
+    theme: "restaurant",
     itemLabel: "Menu item",
     categoryLabel: "Category",
     locationLabel: "Table",
@@ -74,6 +78,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "A guest-first workspace with front desk, room & floor spaces, service display, and room service.",
     features: ["Front desk", "Floor service", "Room service"],
     archetype: "hospitality",
+    theme: "hospitality",
     itemLabel: "Service item",
     categoryLabel: "Category",
     locationLabel: "Space / Room",
@@ -86,6 +91,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "Designed for drug dispensaries with prescription notes, batch/expiry alerts, and dosage guidelines.",
     features: ["Batch / Expiry tracking", "Prescription orders", "Drug categories"],
     archetype: "pharmacy",
+    theme: "pharmacy",
     itemLabel: "Medicine / Product",
     categoryLabel: "Therapeutic Class",
     locationLabel: "Shelf / Counter",
@@ -98,6 +104,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "Job-card workflow for mechanics with parts vs labor tracking, VIN/registration notes, and technician assignment.",
     features: ["Job cards & VINs", "Parts vs Labor", "Service bays"],
     archetype: "mechanic",
+    theme: "mechanic",
     itemLabel: "Part / Labor",
     categoryLabel: "System / Group",
     locationLabel: "Service Bay",
@@ -110,6 +117,7 @@ export const BUILT_IN_ENVS: Record<BuiltInBusinessMode, {
     description: "Appointment-friendly service catalog, staff allocation, duration tracking, and client billing.",
     features: ["Service duration", "Staff allocation", "Client history"],
     archetype: "services",
+    theme: "services",
     itemLabel: "Service",
     categoryLabel: "Service Category",
     locationLabel: "Station / Chair",
@@ -245,6 +253,7 @@ export function BusinessModeProvider({ children, storeId }: { children: ReactNod
       return {
         name: b.name,
         archetype: b.archetype,
+        theme: b.theme,
         itemLabel: b.itemLabel,
         categoryLabel: b.categoryLabel,
         locationLabel: b.locationLabel,
@@ -256,6 +265,7 @@ export function BusinessModeProvider({ children, storeId }: { children: ReactNod
       return {
         name: custom.name,
         archetype: custom.archetype,
+        theme: custom.theme,
         itemLabel: custom.itemLabel,
         categoryLabel: custom.categoryLabel,
         locationLabel: custom.locationLabel,
@@ -265,6 +275,7 @@ export function BusinessModeProvider({ children, storeId }: { children: ReactNod
     return {
       name: modeId.charAt(0).toUpperCase() + modeId.slice(1),
       archetype: "retail" as BuiltInBusinessMode,
+      theme: "retail" as BuiltInBusinessMode,
       itemLabel: "Item",
       categoryLabel: "Category",
       locationLabel: "Location",
