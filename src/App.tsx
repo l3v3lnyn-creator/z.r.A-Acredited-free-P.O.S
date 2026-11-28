@@ -151,11 +151,11 @@ export default function App() {
 }
 
 function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) => void; toasts: ReturnType<typeof useToasts>; auth: ReturnType<typeof useAuth> }) {
-  const { mode, isRestaurant, isHospitality } = useBusinessMode();
-  const isServiceMode = isRestaurant || isHospitality;
+  const { mode, isRestaurant, isHospitality, isPharmacy, isMechanic, isServices, getEnvMeta } = useBusinessMode();
+  const isServiceMode = isRestaurant || isHospitality || isMechanic || isServices;
   const activeStoreId = auth.user!.activeStoreId ?? auth.user!.stores[0].id;
 
-  const TAB_META = isServiceMode ? (isHospitality ? HOSPITALITY_TABS : RESTAURANT_TABS) : RETAIL_TABS;
+  const TAB_META = isHospitality ? HOSPITALITY_TABS : isServiceMode ? RESTAURANT_TABS : RETAIL_TABS;
   const visibleTabs = TAB_META.filter((t) => ROLE_ACCESS[t.id].includes(auth.user!.role));
 
   // If current tab is not allowed for this role or not in current mode's tabs, fall back
@@ -177,10 +177,9 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
   }, [activeTab]);
 
   useEffect(() => {
-    document.title = isHospitality
-      ? "Lusaka Hospitality POS"
-      : isRestaurant ? "Lusaka Dining POS" : "Lusaka Retail POS";
-  }, [isHospitality, isRestaurant]);
+    const meta = getEnvMeta(mode);
+    document.title = `${meta.name} POS`;
+  }, [mode, getEnvMeta]);
 
   // Keep the stored tab in sync when the active one is unavailable (mode or
   // role change), so the hidden tab cannot come back later.
