@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ActiveLocationProvider, useActiveLocation } from "./hooks/useActiveLocation";
 import { BusinessModeProvider, useBusinessMode } from "./hooks/useBusinessMode";
+import { ThemeProvider } from "./hooks/useTheme";
 import { RegisterView } from "./views/RegisterView";
 import { LoginScreen } from "./views/LoginScreen";
 import { OnboardingScreen } from "./views/OnboardingScreen";
@@ -145,7 +146,9 @@ export default function App() {
 
   return (
     <BusinessModeProvider storeId={activeStoreId}>
-      <AppInner key={activeStoreId} tab={tab} setTab={setTab} toasts={toasts} auth={auth} />
+      <ThemeProvider>
+        <AppInner key={activeStoreId} tab={tab} setTab={setTab} toasts={toasts} auth={auth} />
+      </ThemeProvider>
     </BusinessModeProvider>
   );
 }

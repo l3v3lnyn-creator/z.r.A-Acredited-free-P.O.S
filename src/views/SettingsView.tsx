@@ -1250,56 +1250,141 @@ function EnvironmentCard({ selected, onSelect, theme, title, subtitle, descripti
   icon: React.ReactNode;
 }) {
   const t = environmentThemes[theme];
+  const [hovered, setHovered] = useState(false);
+  const [particles, setParticles] = useState<Array<{ x: number; y: number; delay: number }>>([]);
+
+  useEffect(() => {
+    if (hovered || selected) {
+      const newParticles = Array.from({ length: 12 }, (_, i) => ({
+        x: Math.random() * 100,
+        y: Math.random() * 100,
+        delay: Math.random() * 2,
+      }));
+      setParticles(newParticles);
+    } else {
+      setParticles([]);
+    }
+  }, [hovered, selected]);
 
   return (
     <button
       type="button"
       onClick={onSelect}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       aria-pressed={selected}
-      className={`group relative overflow-hidden rounded-2xl border p-4 text-left transition-all duration-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 ${
+      className={`group relative overflow-hidden rounded-2xl border p-4 text-left transition-all duration-700 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 ${
         selected
-          ? `border-white/25 shadow-2xl ring-1 ${t.ring} animate-env-card-select`
+          ? `border-white/30 shadow-2xl ring-2 ${t.ring} animate-env-card-select scale-[1.02]`
+          : hovered
+          ? "border-white/30 bg-white/10 hover:-translate-y-1 hover:border-white/40 hover:bg-white/15 shadow-xl"
           : "border-white/10 bg-white/5 hover:-translate-y-0.5 hover:border-white/20 hover:bg-white/10"
       }`}
+      style={{
+        boxShadow: selected || hovered
+          ? `0 25px 50px -12px ${t.cssVars["--env-glow"]}, 0 0 0 1px ${t.cssVars["--env-ring"]}`
+          : undefined,
+      }}
     >
-      <div className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${t.gradient} transition-opacity duration-500 ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-30"}`} />
-      <div className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/80 via-ink-950/20 to-ink-950/10 transition-opacity duration-500 ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-50"}`} />
-      <div className={`pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full blur-3xl transition-opacity duration-500 ${t.glow} ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-70"}`} />
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-1/3 -translate-x-[180%] -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[380%]" />
+      {/* Animated gradient background */}
+      <div
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-br transition-all duration-700 ease-out ${
+          selected ? "opacity-100" : hovered ? "opacity-50" : "opacity-0"
+        }`}
+        style={{
+          background: selected || hovered ? t.gradientHover : t.gradient,
+        }}
+      />
+      
+      {/* Dark overlay */}
+      <div
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/80 via-ink-950/20 to-ink-950/10 transition-opacity duration-700 ease-out ${
+          selected ? "opacity-100" : hovered ? "opacity-60" : "opacity-0"
+        }`}
+      />
+      
+      {/* Glowing orb */}
+      <div
+        className={`pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full blur-3xl transition-all duration-700 ease-out ${t.glow} ${
+          selected ? "opacity-100 scale-110" : hovered ? "opacity-80 scale-105" : "opacity-0 scale-90"
+        }`}
+      />
+      
+      {/* Shimmer sweep */}
+      <div
+        className={`pointer-events-none absolute inset-y-0 left-0 w-1/3 -translate-x-[180%] -skew-x-12 bg-gradient-to-r from-transparent via-white/30 to-transparent transition-transform duration-1000 ease-out ${
+          hovered ? "translate-x-[380%]" : "translate-x-[-180%]"
+        }`}
+      />
+      
+      {/* Floating particles */}
+      {particles.map((p, i) => (
+        <div
+          key={i}
+          className="pointer-events-none absolute rounded-full transition-all duration-3000 ease-out"
+          style={{
+            left: `${p.x}%`,
+            top: `${p.y}%`,
+            width: `${4 + Math.random() * 8}px`,
+            height: `${4 + Math.random() * 8}px`,
+            background: `linear-gradient(135deg, ${t.cssVars["--env-primary-light"]}, ${t.cssVars["--env-primary"]})`,
+            opacity: selected || hovered ? 0.6 : 0,
+            transform: `translate(${Math.sin(Date.now() / 1000 + i) * 20}px, ${Math.cos(Date.now() / 1000 + i) * 20}px) scale(${selected || hovered ? 1 : 0})`,
+            animationDelay: `${p.delay}s`,
+            pointerEvents: "none",
+          }}
+        />
+      ))}
+      
+      {/* Border accent line */}
+      <div
+        className={`pointer-events-none absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r transition-all duration-500 ${t.gradientHover} ${
+          selected ? "opacity-100 scale-x-100" : hovered ? "opacity-80 scale-x-75" : "opacity-0 scale-x-0"
+        }`}
+        style={{ transformOrigin: "center" }}
+      />
 
-      <div className="relative">
+      <div className="relative z-10">
         <div className="flex items-start justify-between gap-3">
-          <div className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 shadow-lg backdrop-blur transition-all duration-500 ${selected ? t.iconSelected : "bg-white/10 text-white"}`}>
+          <div
+            className={`flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-white/20 shadow-xl backdrop-blur transition-all duration-500 ${
+              selected
+                ? `${t.iconSelected} ring-2 ${t.ring} scale-110`
+                : hovered
+                ? `${t.iconHover} ring-2 ${t.ring} scale-105`
+                : "bg-white/10 text-white ring-1 ring-white/10"
+            }`}
+          >
             {icon}
           </div>
           {selected ? (
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${t.check}`}>
-              <CheckIcon /> Selected
+            <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider ${t.check} animate-pop`}>
+              <CheckIcon /> Active
             </span>
           ) : (
-            <span className="inline-flex items-center rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/50">
+            <span className="inline-flex items-center rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/50 transition-all duration-300 group-hover:border-white/30 group-hover:bg-white/10 group-hover:text-white">
               Choose
             </span>
           )}
         </div>
 
-        <p className="mt-3 text-base font-semibold text-white">{title}</p>
-        <p className="text-[11px] font-medium uppercase tracking-wider text-white/50">{subtitle}</p>
-        <p className="mt-2 text-xs leading-relaxed text-white/70">{description}</p>
+        <p className="mt-4 text-lg font-semibold text-white tracking-tight">{title}</p>
+        <p className="mt-1 text-[11px] font-medium uppercase tracking-wider text-white/50">{subtitle}</p>
+        <p className="mt-3 text-sm leading-relaxed text-white/80">{description}</p>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-4 flex flex-wrap gap-1.5">
           {features.map((feature) => (
-            <span key={feature} className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${t.chip}`}>
+            <span key={feature} className={`rounded-full border px-3 py-1 text-[10px] font-medium transition-all duration-300 ${t.chip} hover:border-white/30 hover:bg-white/20`}>
               {feature}
             </span>
           ))}
         </div>
 
-        <div className="mt-4 flex items-center justify-between">
+        <div className="mt-5 flex items-center justify-between">
           <span className="text-[10px] font-medium uppercase tracking-wider text-white/40">
-            {selected ? "Active environment" : "Tap to switch"}
+            {selected ? "Active environment" : "Tap to activate"}
           </span>
-          <span className={`flex h-5 w-5 items-center justify-center rounded-full border transition-all duration-500 ${selected ? `border-transparent ${t.check}` : "border-white/25 text-transparent"}`}>
+          <span className={`flex h-6 w-6 items-center justify-center rounded-full border transition-all duration-500 ${selected ? `border-transparent ${t.check}` : "border-white/25 text-transparent"}`}>
             <CheckIcon />
           </span>
         </div>
@@ -1335,6 +1420,129 @@ const environmentThemes = {
   },
 } as const;
 
+const environmentThemes = {
+  retail: {
+    name: "Retail & Grocery",
+    gradient: "from-emerald-400 via-green-500 to-emerald-700",
+    gradientHover: "from-emerald-300 via-green-400 to-emerald-600",
+    ring: "ring-emerald-200/40",
+    glow: "bg-emerald-400/35",
+    iconSelected: "bg-white text-emerald-700",
+    iconHover: "bg-emerald-100 text-emerald-800",
+    chip: "border-emerald-200/20 bg-emerald-50/10 text-emerald-50/90",
+    check: "bg-emerald-300 text-emerald-950",
+    primary: "emerald",
+    cssVars: {
+      "--env-primary": "#10b981",
+      "--env-primary-light": "#34d399",
+      "--env-primary-dark": "#059669",
+      "--env-gradient": "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+      "--env-glow": "rgba(16, 185, 129, 0.4)",
+      "--env-ring": "rgba(16, 185, 129, 0.3)",
+    },
+  },
+  restaurant: {
+    name: "Restaurant & Dining",
+    gradient: "from-amber-400 via-orange-500 to-rose-500",
+    gradientHover: "from-amber-300 via-orange-400 to-rose-400",
+    ring: "ring-amber-200/40",
+    glow: "bg-amber-400/35",
+    iconSelected: "bg-white text-amber-700",
+    iconHover: "bg-amber-100 text-amber-800",
+    chip: "border-amber-200/20 bg-amber-50/10 text-amber-50/90",
+    check: "bg-amber-300 text-amber-950",
+    primary: "amber",
+    cssVars: {
+      "--env-primary": "#f59e0b",
+      "--env-primary-light": "#fbbf24",
+      "--env-primary-dark": "#d97706",
+      "--env-gradient": "linear-gradient(135deg, #f59e0b 0%, #fb923c 50%, #f43f5e 100%)",
+      "--env-glow": "rgba(245, 158, 11, 0.4)",
+      "--env-ring": "rgba(245, 158, 11, 0.3)",
+    },
+  },
+  hospitality: {
+    name: "Hospitality & Lodging",
+    gradient: "from-sky-400 via-cyan-500 to-blue-700",
+    gradientHover: "from-sky-300 via-cyan-400 to-blue-600",
+    ring: "ring-sky-200/40",
+    glow: "bg-sky-400/35",
+    iconSelected: "bg-white text-sky-700",
+    iconHover: "bg-sky-100 text-sky-800",
+    chip: "border-sky-200/20 bg-sky-50/10 text-sky-50/90",
+    check: "bg-sky-300 text-sky-950",
+    primary: "sky",
+    cssVars: {
+      "--env-primary": "#0ea5e9",
+      "--env-primary-light": "#38bdf8",
+      "--env-primary-dark": "#0284c7",
+      "--env-gradient": "linear-gradient(135deg, #0ea5e9 0%, #06b6d4 50%, #1e40af 100%)",
+      "--env-glow": "rgba(14, 165, 233, 0.4)",
+      "--env-ring": "rgba(14, 165, 233, 0.3)",
+    },
+  },
+  pharmacy: {
+    name: "Pharmacy & Medical",
+    gradient: "from-teal-400 via-emerald-500 to-green-700",
+    gradientHover: "from-teal-300 via-emerald-400 to-green-600",
+    ring: "ring-teal-200/40",
+    glow: "bg-teal-400/35",
+    iconSelected: "bg-white text-teal-700",
+    iconHover: "bg-teal-100 text-teal-800",
+    chip: "border-teal-200/20 bg-teal-50/10 text-teal-50/90",
+    check: "bg-teal-300 text-teal-950",
+    primary: "teal",
+    cssVars: {
+      "--env-primary": "#14b8a6",
+      "--env-primary-light": "#2dd4bf",
+      "--env-primary-dark": "#0d9488",
+      "--env-gradient": "linear-gradient(135deg, #14b8a6 0%, #10b981 50%, #15803d 100%)",
+      "--env-glow": "rgba(20, 184, 166, 0.4)",
+      "--env-ring": "rgba(20, 184, 166, 0.3)",
+    },
+  },
+  mechanic: {
+    name: "Auto Repair & Workshop",
+    gradient: "from-slate-500 via-gray-600 to-slate-800",
+    gradientHover: "from-slate-400 via-gray-500 to-slate-700",
+    ring: "ring-slate-300/40",
+    glow: "bg-slate-400/35",
+    iconSelected: "bg-white text-slate-700",
+    iconHover: "bg-slate-100 text-slate-800",
+    chip: "border-slate-200/20 bg-slate-50/10 text-slate-50/90",
+    check: "bg-slate-300 text-slate-950",
+    primary: "slate",
+    cssVars: {
+      "--env-primary": "#64748b",
+      "--env-primary-light": "#94a3b8",
+      "--env-primary-dark": "#475569",
+      "--env-gradient": "linear-gradient(135deg, #64748b 0%, #475569 50%, #1e293b 100%)",
+      "--env-glow": "rgba(100, 116, 139, 0.4)",
+      "--env-ring": "rgba(100, 116, 139, 0.3)",
+    },
+  },
+  services: {
+    name: "Salon & Professional Services",
+    gradient: "from-violet-400 via-purple-500 to-indigo-700",
+    gradientHover: "from-violet-300 via-purple-400 to-indigo-600",
+    ring: "ring-violet-200/40",
+    glow: "bg-violet-400/35",
+    iconSelected: "bg-white text-violet-700",
+    iconHover: "bg-violet-100 text-violet-800",
+    chip: "border-violet-200/20 bg-violet-50/10 text-violet-50/90",
+    check: "bg-violet-300 text-violet-950",
+    primary: "violet",
+    cssVars: {
+      "--env-primary": "#a855f7",
+      "--env-primary-light": "#c084fc",
+      "--env-primary-dark": "#7e22ce",
+      "--env-gradient": "linear-gradient(135deg, #a855f7 0%, #d946ef 50%, #4f46e5 100%)",
+      "--env-glow": "rgba(168, 85, 247, 0.4)",
+      "--env-ring": "rgba(168, 85, 247, 0.3)",
+    },
+  },
+} as const;
+
 function SparkleIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -1366,6 +1574,32 @@ function HospitalityIcon() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 20V9M21 20v-6a3 3 0 0 0-3-3H8v6M3 17h18M7 11V8a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3" />
+    </svg>
+  );
+}
+
+function PharmacyIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z" />
+      <path d="m8.5 8.5 7 7" />
+    </svg>
+  );
+}
+
+function MechanicIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.77 3.77Z" />
+    </svg>
+  );
+}
+
+function ServicesIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
     </svg>
   );
 }
