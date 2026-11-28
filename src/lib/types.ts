@@ -13,6 +13,7 @@ export interface ZraProduct {
   excise_category_code: string | null; tot_category_code: string | null; insurable: boolean;
   reorder_point: number; min_stock: number; max_stock: number;
   cost_price: number; last_count_date: string | null; image_url: string | null;
+  environment_id: string | null; is_shared: boolean;
 }
 
 export interface InventoryLocation {
@@ -157,6 +158,8 @@ export interface OtherSettings {
   currency_code: string; currency_symbol: string; tax_inclusive: boolean;
   receipt_header: string; low_stock_alerts: boolean;
   business_mode: string | null;
+  item_sharing_mode: "shared" | "isolated" | "selective";
+  default_environment_for_new_items: string | null;
   created_at: string; updated_at: string;
 }
 

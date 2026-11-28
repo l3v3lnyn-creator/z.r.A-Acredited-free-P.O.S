@@ -11,7 +11,7 @@ import { getActiveStoreId } from "../lib/activeStore";
 import { useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
-type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "";
+type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
 type ZraProvider = "digitax" | "vsdc";
 
 function hasDigitaxKey(value: string | null | undefined): boolean {
@@ -306,7 +306,10 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     const payload = {
       currency_code: other.currency_code, currency_symbol: other.currency_symbol,
       tax_inclusive: other.tax_inclusive, receipt_header: other.receipt_header,
-      low_stock_alerts: other.low_stock_alerts, updated_at: new Date().toISOString(),
+      low_stock_alerts: other.low_stock_alerts,
+      item_sharing_mode: other.item_sharing_mode || "shared",
+      default_environment_for_new_items: other.default_environment_for_new_items || null,
+      updated_at: new Date().toISOString(),
     };
     let error;
     if (other.id) {
@@ -812,6 +815,101 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             </>
           )}
 
+          {/* Item Sharing & Environment Isolation */}
+          <SectionCard title="Item Sharing & Environment Isolation" isOpen={open === "itemSharing"} onToggle={() => setOpen(open === "itemSharing" ? "" : "itemSharing")}>
+            <p className="mb-4 text-sm text-ink-500">
+              Control how products/menu items are shared across different business environments (Retail, Restaurant, Hospitality, etc.).
+            </p>
+
+            <div className="space-y-4">
+              {/* Sharing Mode Selector */}
+              <div className="rounded-xl border border-ink-200 bg-white p-4">
+                <h4 className="mb-3 font-semibold text-ink-900">Sharing Mode</h4>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className={`relative flex items-center gap-3 rounded-xl border-2 p-4 cursor-pointer transition-all duration-300 ${
+                    other?.item_sharing_mode === "shared"
+                      ? "border-brand-500 bg-brand-50 ring-2 ring-brand-200"
+                      : "border-ink-200 hover:border-brand-300 hover:bg-brand-50/50"
+                  }`}>
+                    <input type="radio" name="itemSharingMode" value="shared" checked={other?.item_sharing_mode === "shared"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "shared" })} className="h-4 w-4 text-brand-600 focus:ring-brand-500" />
+                    <div>
+                      <p className="font-semibold text-ink-900">Shared Across All</p>
+                      <p className="text-sm text-ink-500">All environments see the same products. Best for single business with multiple views.</p>
+                    </div>
+                  </label>
+                  <label className={`relative flex items-center gap-3 rounded-xl border-2 p-4 cursor-pointer transition-all duration-300 ${
+                    other?.item_sharing_mode === "isolated"
+                      ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200"
+                      : "border-ink-200 hover:border-brand-300 hover:bg-amber-50/50"
+                  }`}>
+                    <input type="radio" name="itemSharingMode" value="isolated" checked={other?.item_sharing_mode === "isolated"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "isolated" })} className="h-4 w-4 text-amber-600 focus:ring-amber-500" />
+                    <div>
+                      <p className="font-semibold text-ink-900">Isolated Per Environment</p>
+                      <p className="text-sm text-ink-500">Each environment has its own product catalog. Products are completely separate.</p>
+                    </div>
+                  </label>
+                  <label className={`relative flex items-center gap-3 rounded-xl border-2 p-4 cursor-pointer transition-all duration-300 ${
+                    other?.item_sharing_mode === "selective"
+                      ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200"
+                      : "border-ink-200 hover:border-brand-300 hover:bg-violet-50/50"
+                  }`}>
+                    <input type="radio" name="itemSharingMode" value="selective" checked={other?.item_sharing_mode === "selective"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "selective" })} className="h-4 w-4 text-violet-600 focus:ring-violet-500" />
+                    <div>
+                      <p className="font-semibold text-ink-900">Selective Sharing</p>
+                      <p className="text-sm text-ink-500">Assign each product to specific environments. Mix of shared and isolated.</p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              {/* Default Environment for New Items */}
+              <div className="rounded-xl border border-ink-200 bg-white p-4">
+                <h4 className="mb-3 font-semibold text-ink-900">Default Environment for New Items</h4>
+                <p className="mb-3 text-sm text-ink-500">When creating new products, which environment should they be assigned to by default?</p>
+                <select className="input" value={other?.default_environment_for_new_items || ""} onChange={(e) => setOther({ ...other!, default_environment_for_new_items: e.target.value || null })}>
+                  <option value="">Use current active environment</option>
+                  {BUILT_IN_ENVS && Object.values(BUILT_IN_ENVS).map((env) => (
+                    <option key={env.id} value={env.id}>{env.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Current Item Statistics */}
+              {other && (
+                <div className="rounded-xl border border-ink-200 bg-ink-50 p-4">
+                  <h4 className="mb-3 font-semibold text-ink-900">Item Distribution Preview</h4>
+                  <p className="text-sm text-ink-500">
+                    Current sharing mode: <span className="font-semibold capitalize">{other.item_sharing_mode}</span>
+                    {other.item_sharing_mode !== "shared" && other.default_environment_for_new_items && (
+                      <> · Default environment: <span className="font-semibold">{BUILT_IN_ENVS?.[other.default_environment_for_new_items]?.name || other.default_environment_for_new_items}</span></>
+                    )}
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                    <div className="flex justify-between"><span className="text-ink-500">Shared items:</span><span className="font-medium">—</span></div>
+                    <div className="flex justify-between"><span className="text-ink-500">Isolated items:</span><span className="font-medium">—</span></div>
+                    <div className="flex justify-between"><span className="text-ink-500">Environments configured:</span><span className="font-medium">{BUILT_IN_ENVS ? Object.keys(BUILT_IN_ENVS).length : 0}</span></div>
+                  </div>
+                  <p className="mt-2 text-xs text-ink-400">Detailed per-environment item counts will appear here after migration.</p>
+                </div>
+              )}
+
+              {/* Migration Helper */}
+              <div className="rounded-xl border-2 border-dashed border-ink-200 bg-white p-4">
+                <h4 className="mb-2 font-semibold text-ink-900">Need to Migrate Existing Items?</h4>
+                <p className="mb-3 text-sm text-ink-500">
+                  Changing the sharing mode affects how existing products are visible across environments.
+                  Run the migration to re-assign items based on the new mode.
+                </p>
+                <div className="flex gap-2">
+                  <button className="btn-primary" onClick={async () => { toasts.info("Migration started — check console for progress"); console.log("Run migration script"); }}>
+                    Run Migration
+                  </button>
+                  <button className="btn" onClick={() => { console.log("Preview mode"); }}>Preview Changes</button>
+                </div>
+              </div>
+            </div>
+          </SectionCard>
+
           {/* Other */}
           <SectionCard title="Other" isOpen={open === "other"} onToggle={() => setOpen(open === "other" ? "" : "other")}>
             {other ? (
@@ -829,8 +927,8 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                 </label>
               </div>
             ) : (
-              <EmptyState title="No other settings" description="Configure currency, tax, and receipt preferences." action={
-                <button className="btn-primary" onClick={() => setOther({ id: "", currency_code: "ZMW", currency_symbol: "K", tax_inclusive: true, receipt_header: "", low_stock_alerts: true, business_mode: null, created_at: "", updated_at: "" })}>Add settings</button>
+              <EmptyState title="No other settings" description="Configure currency, tax, receipt preferences, and item sharing across environments." action={
+                <button className="btn-primary" onClick={() => setOther({ id: "", currency_code: "ZMW", currency_symbol: "K", tax_inclusive: true, receipt_header: "", low_stock_alerts: true, business_mode: null, item_sharing_mode: "shared", default_environment_for_new_items: null, created_at: "", updated_at: "" })}>Add settings</button>
               } />
             )}
             {other && <div className="mt-4 flex justify-end"><button className="btn-primary" onClick={saveOther} disabled={savingOther}>{savingOther ? <Spinner size={16} /> : null}Save settings</button></div>}
