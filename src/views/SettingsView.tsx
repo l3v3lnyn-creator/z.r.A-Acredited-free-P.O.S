@@ -710,50 +710,36 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             </SectionCard>
           )}
         </div>
+
+        {showCustomModal && (
+          <Modal open={true} onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
+            <div className="space-y-4">
+              <Field label="Name" value={customName} onChange={setCustomName} placeholder="e.g. Hardware Store, Clinic, Car Wash" />
+              <div>
+                <span className="label">Based on archetype</span>
+                <select
+                  className="input"
+                  value={customArchetype}
+                  onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}
+                >
+                  {Object.values(BUILT_IN_ENVS).map((e) => (
+                    <option key={e.id} value={e.id}>{e.name} — {e.subtitle}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-ink-500">
+                  The archetype decides the register layout, tabs and printing behaviour. Your custom name and colour theme make it unique.
+                </p>
+              </div>
+              <Field label="Description" value={customDesc} onChange={setCustomDesc} placeholder="What this environment is used for" />
+              <div className="flex justify-end gap-2">
+                <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
+                <button className="btn-primary" onClick={handleCreateCustom}>Create environment</button>
+              </div>
+            </div>
+          </Modal>
+        )}
       </div>
     </div>
-  </div>
-
-
-function CustomEnvModal() {
-  return (
-    <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
-      <div className="space-y-4">
-        <Field label="Name" value={customName} onChange={setCustomName} />
-        <div>
-          <span className="label">Based on archetype</span>
-          <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
-            {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
-        </div>
-        <Field label="Description" value={customDesc} onChange={setCustomDesc} />
-        <div className="flex justify-end gap-2">
-          <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
-          <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function CustomEnvModal() {
-  return (
-    <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
-      <div className="space-y-4">
-        <Field label="Name" value={customName} onChange={setCustomName} />
-        <div>
-          <span className="label">Based on archetype</span>
-          <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
-            {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
-        </div>
-        <Field label="Description" value={customDesc} onChange={setCustomDesc} />
-        <div className="flex justify-end gap-2">
-          <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
-          <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
-        </div>
-      </div>
-    </Modal>
   );
 }
 
