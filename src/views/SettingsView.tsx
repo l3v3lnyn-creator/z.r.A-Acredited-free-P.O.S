@@ -333,6 +333,12 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
         bluetooth_device_name: printer.bluetooth_device_name ?? null,
         last_tested_at: printer.last_tested_at ?? null,
         last_test_result: printer.last_test_result ?? null,
+        header_text: printer.header_text ?? "",
+        beep_on_print: Boolean(printer.beep_on_print),
+        open_drawer: Boolean(printer.open_drawer),
+        cut_paper: printer.cut_paper !== false,
+        kitchen_printer_name: printer.kitchen_printer_name ?? "",
+        kitchen_auto_print: Boolean(printer.kitchen_auto_print),
       });
       setPrinter(saved as unknown as PrinterSettings);
       toasts.success(settingsOffline() ? "Printer settings saved offline — will sync" : "Printer settings saved");

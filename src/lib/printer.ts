@@ -1394,6 +1394,110 @@ export async function printTestReceipt(printer: PrinterSettings): Promise<Connec
   return printViaBrowser(buildTestReceiptHTML(printer));
 }
 
+// ---------------------------------------------------------------------------
+// Kitchen tickets (WnO printType 2)
+// ---------------------------------------------------------------------------
+
+export interface KitchenTicketData {
+  orderNumber: string;
+  tableLabel?: string | null;
+  serverName?: string | null;
+  station?: string | null;
+  createdAt: string;
+  items: { qty: number; description: string; notes?: string | null }[];
+}
+
+function buildKitchenTicketEscPos(data: KitchenTicketData, printer: PrinterSettings): Uint8Array {
+  const builder = createEscPosBuilder(printer);
+  const width = charactersPerLine(printer);
+
+  builder.push([0x1b, 0x40]);
+  builder.push([0x1b, 0x74, 0x00]);
+  if (printer.beep_on_print) builder.beep();
+  builder.align("center");
+  builder.bold(true);
+  builder.doubleHeight(true);
+  builder.line(data.station ? `${data.station.toUpperCase()} TICKET` : "KITCHEN TICKET");
+  builder.doubleHeight(false);
+  builder.bold(false);
+  builder.align("left");
+  builder.divider();
+  builder.row("Order:", data.orderNumber);
+  if (data.tableLabel) builder.row("Table:", data.tableLabel);
+  if (data.serverName) builder.row("Server:", data.serverName);
+  builder.row("Time:", formatDate(data.createdAt));
+  builder.divider();
+  for (const item of data.items) {
+    const label = `${item.qty} x ${item.description}`;
+    for (const line of wrapText(label, width)) builder.line(line);
+    if (item.notes?.trim()) {
+      for (const noteLine of wrapText(`   > ${item.notes.trim()}`, width)) builder.line(noteLine);
+    }
+  }
+  builder.divider();
+  builder.feed(2);
+  if (printer.cut_paper !== false) builder.cut();
+  return concatBytes(builder.chunks);
+}
+
+function buildKitchenTicketHTML(data: KitchenTicketData, printer: PrinterSettings): string {
+  const width = paperMillimetres(printer);
+  const items = data.items
+    .map(
+      (item) =>
+        `<div class="item"><div class="bold">${item.qty} × ${escapeHtml(item.description)}</div>${
+          item.notes?.trim() ? `<div class="note">&gt; ${escapeHtml(item.notes.trim())}</div>` : ""
+        }</div>`,
+    )
+    .join("");
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Kitchen ticket ${escapeHtml(data.orderNumber)}</title>
+  <style>
+    @page { size: ${width}mm auto; margin: 0; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { width: ${width}mm; padding: 3mm 4mm; font-family: 'Courier New', monospace; font-size: 13px; color: #000; }
+    .center { text-align: center; } .bold { font-weight: 700; } .lg { font-size: 1.5em; }
+    .row { display: flex; justify-content: space-between; gap: 8px; }
+    .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+    .item { margin: 4px 0; }
+    .note { padding-left: 12px; font-style: italic; }
+  </style></head><body>
+    <div class="center bold lg">${escapeHtml(data.station ? `${data.station.toUpperCase()} TICKET` : "KITCHEN TICKET")}</div>
+    <div class="dashed"></div>
+    <div class="row"><span>Order:</span><span>${escapeHtml(data.orderNumber)}</span></div>
+    ${data.tableLabel ? `<div class="row"><span>Table:</span><span>${escapeHtml(data.tableLabel)}</span></div>` : ""}
+    ${data.serverName ? `<div class="row"><span>Server:</span><span>${escapeHtml(data.serverName)}</span></div>` : ""}
+    <div class="row"><span>Time:</span><span>${escapeHtml(formatDate(data.createdAt))}</span></div>
+    <div class="dashed"></div>
+    ${items}
+    <div class="dashed"></div>
+  </body></html>`;
+}
+
+export async function printKitchenTicket(
+  data: KitchenTicketData,
+  printerInput: PrinterSettings | null | undefined,
+): Promise<ConnectionTestResult> {
+  const printer = resolvedPrinter(printerInput);
+  const queueName = printer.kitchen_printer_name?.trim() || printer.printer_name.trim();
+  const kitchenPrinter: PrinterSettings = {
+    ...printer,
+    printer_name: queueName,
+    connection_type: printer.connection_type === "bluetooth" ? "bluetooth" : printer.connection_type,
+  };
+
+  if (printer.connection_type === "bluetooth") {
+    return printViaBluetooth(kitchenPrinter, "kitchen ticket", () => buildKitchenTicketEscPos(data, printer));
+  }
+
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(kitchenPrinter, "kitchen ticket", buildKitchenTicketEscPos(data, printer));
+    if (raw) return raw;
+  }
+
+  return printViaBrowser(buildKitchenTicketHTML(data, printer));
+}
+
 export async function printHTML(html: string, printer: PrinterSettings): Promise<ConnectionTestResult> {
   if (printer.connection_type === "bluetooth") {
     return {
