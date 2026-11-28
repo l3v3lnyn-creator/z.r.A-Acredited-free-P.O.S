@@ -1393,34 +1393,8 @@ function EnvironmentCard({ selected, onSelect, theme, title, subtitle, descripti
   );
 }
 
-const environmentThemes = {
-  retail: {
-    gradient: "from-brand-400 via-brand-500 to-brand-700",
-    ring: "ring-brand-200/40",
-    glow: "bg-brand-400/35",
-    iconSelected: "bg-white text-brand-700",
-    chip: "border-brand-200/20 bg-brand-50/10 text-brand-50/90",
-    check: "bg-brand-300 text-brand-950",
-  },
-  restaurant: {
-    gradient: "from-accent-400 via-orange-500 to-rose-500",
-    ring: "ring-accent-200/40",
-    glow: "bg-accent-400/35",
-    iconSelected: "bg-white text-accent-600",
-    chip: "border-accent-200/20 bg-accent-50/10 text-accent-50/90",
-    check: "bg-accent-300 text-accent-950",
-  },
-  hospitality: {
-    gradient: "from-sky-400 via-cyan-500 to-blue-700",
-    ring: "ring-sky-200/40",
-    glow: "bg-sky-400/35",
-    iconSelected: "bg-white text-sky-700",
-    chip: "border-sky-200/20 bg-sky-50/10 text-sky-50/90",
-    check: "bg-sky-300 text-sky-950",
-  },
-} as const;
 
-const environmentThemes = {
+export const environmentThemes = {
   retail: {
     name: "Retail & Grocery",
     gradient: "from-emerald-400 via-green-500 to-emerald-700",
