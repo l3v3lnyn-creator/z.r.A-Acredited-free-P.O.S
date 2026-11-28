@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { supabase, SUPABASE_URL, ANON_KEY } from "./supabase";
+import { cacheSetting, readSetting } from "./repo/settings";
 import type { Role } from "../hooks/useAuth";
 
 export interface StoreUser {
@@ -23,36 +24,56 @@ function asRole(value: unknown): Role {
  * the user belongs to several.
  */
 export async function listStoreUsers(storeId: string): Promise<StoreUser[]> {
-  const { data: members, error } = await supabase
-    .from("store_members")
-    .select("user_id, role, is_active, created_at")
-    .eq("store_id", storeId)
-    .order("created_at", { ascending: true });
+  const cacheKey = "store_users";
+  // The team list is small and read-only most of the time, so cache it and use
+  // the cached copy whenever the network is unavailable.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return (await readSetting<StoreUser[]>(storeId, cacheKey)) ?? [];
+  }
 
-  if (error) throw new Error(error.message);
-  if (!members || members.length === 0) return [];
+  try {
+    const { data: members, error } = await supabase
+      .from("store_members")
+      .select("user_id, role, is_active, created_at")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: true });
 
-  const ids = members.map((m) => m.user_id as string);
-  const { data: profiles, error: profileError } = await supabase
-    .from("user_profiles")
-    .select("id, email, full_name")
-    .in("id", ids);
+    if (error) throw new Error(error.message);
+    if (!members || members.length === 0) {
+      await cacheSetting(storeId, cacheKey, []);
+      return [];
+    }
 
-  if (profileError) throw new Error(profileError.message);
+    const ids = members.map((m) => m.user_id as string);
+    const { data: profiles, error: profileError } = await supabase
+      .from("user_profiles")
+      .select("id, email, full_name")
+      .in("id", ids);
 
-  const byId = new Map((profiles ?? []).map((p) => [p.id as string, p]));
+    if (profileError) throw new Error(profileError.message);
 
-  return members.map((m) => {
-    const profile = byId.get(m.user_id as string);
-    return {
-      id: m.user_id as string,
-      email: (profile?.email as string) ?? "",
-      full_name: (profile?.full_name as string) ?? "",
-      role: asRole(m.role),
-      is_active: Boolean(m.is_active),
-      created_at: m.created_at as string,
-    };
-  });
+    const byId = new Map((profiles ?? []).map((p) => [p.id as string, p]));
+
+    const rows = members.map((m) => {
+      const profile = byId.get(m.user_id as string);
+      return {
+        id: m.user_id as string,
+        email: (profile?.email as string) ?? "",
+        full_name: (profile?.full_name as string) ?? "",
+        role: asRole(m.role),
+        is_active: Boolean(m.is_active),
+        created_at: m.created_at as string,
+      };
+    });
+
+    await cacheSetting(storeId, cacheKey, rows);
+    return rows;
+  } catch (err) {
+    const cached = await readSetting<StoreUser[]>(storeId, cacheKey);
+    if (cached) return cached;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return [];
+    throw err;
+  }
 }
 
 interface CreateUserInput {

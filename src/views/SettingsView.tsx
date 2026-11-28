@@ -272,6 +272,10 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
    * first (and the hint is shown under each provider).
    */
   const testMm = async (provider: MmProvider) => {
+    if (settingsOffline()) {
+      toasts.info("Connect to the internet to test provider credentials.");
+      return;
+    }
     setTestingMm(provider);
     const result = await testMmProvider(provider);
     setTestingMm(null);

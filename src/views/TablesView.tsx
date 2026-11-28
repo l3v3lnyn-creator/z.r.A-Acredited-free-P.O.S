@@ -8,6 +8,9 @@ import { EmptyState } from "../components/EmptyState";
 import { emptyTableHint, isOrderReady, orderStatusLabel } from "../lib/service";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useBusinessMode } from "../hooks/useBusinessMode";
+import { getActiveStoreId } from "../lib/activeStore";
+import { newId } from "../lib/db";
+import { queueTableSave, readTables, refreshTables } from "../lib/repo/catalog";
 import type { Toasts } from "../hooks/useToasts";
 
 const STATUS_OPTIONS: { value: TableStatus; label: string; color: string; dot: string; bg: string; bar: string }[] = [
@@ -43,24 +46,34 @@ export function TablesView({ toasts }: { toasts: Toasts }) {
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
-    let q = supabase.from("restaurant_tables").select("*").order("table_number", { ascending: true });
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    const { data, error } = await q;
-    if (error) toasts.error(error.message);
-    else {
-      const tlist = (data as RestaurantTable[]) ?? [];
-      setTables(tlist);
-      const { data: orders } = await supabase.from("restaurant_orders").select("id, order_number, table_id, total, created_at, status").in("status", ["open", "sent", "preparing", "ready", "served"]);
-      if (orders) {
+    const storeId = getActiveStoreId();
+    try {
+      if (storeId) {
+        const cached = await readTables(storeId);
+        if (cached.length > 0) {
+          setTables(locationId && locationId !== "all" ? cached.filter((t) => t.location_id === locationId) : cached);
+        }
+        if (typeof navigator === "undefined" || navigator.onLine !== false) {
+          await refreshTables(storeId);
+          const fresh = await readTables(storeId);
+          setTables(locationId && locationId !== "all" ? fresh.filter((t) => t.location_id === locationId) : fresh);
+        }
+      }
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const { data } = await supabase.from("restaurant_orders").select("id, order_number, table_id, total, created_at, status").in("status", ["open", "sent", "preparing", "ready", "served"]);
+      if (data) {
         const map: Record<string, TableOrderInfo> = {};
-        for (const o of orders as { order_number: string; table_id: string | null; total: number; created_at: string; status: string }[]) {
+        for (const o of data as { order_number: string; table_id: string | null; total: number; created_at: string; status: string }[]) {
           if (o.table_id) map[o.table_id] = { orderNumber: o.order_number, total: Number(o.total), status: o.status, createdAt: o.created_at };
         }
         setTableOrders(map);
       }
+    } catch {
+      /* offline: keep the cached floor plan */
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }, [locationId, toasts.error]);
+  }, [locationId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -88,12 +101,18 @@ export function TablesView({ toasts }: { toasts: Toasts }) {
   }, [tables, tableOrders, statusFilter, query]);
 
   const updateStatus = async (table: RestaurantTable, status: TableStatus) => {
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     setBusyId(table.id);
-    const { error } = await supabase.from("restaurant_tables").update({ status, updated_at: new Date().toISOString() }).eq("id", table.id);
-    setBusyId(null);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`${spaceLabel} ${table.table_number} marked ${status}`);
-    load(false);
+    try {
+      await queueTableSave(storeId, { id: table.id, status });
+      setTables((rows) => rows.map((t) => (t.id === table.id ? { ...t, status } : t)));
+      toasts.success(`${spaceLabel} ${table.table_number} marked ${status}`);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not update status");
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -266,16 +285,26 @@ function TableForm({ table, onClose, onSaved, toasts, locationId }: { table?: Re
 
   const submit = async () => {
     if (!tableNumber.trim()) { toasts.error(`${SpaceLabel} name is required`); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
     const locId = locationId && locationId !== "all" ? locationId : null;
-    const payload = { table_number: tableNumber.trim(), seats: Number(seats) || 4, section: section.trim() || null, status, location_id: table?.location_id ?? locId, updated_at: new Date().toISOString() };
-    let err;
-    if (table) ({ error: err } = await supabase.from("restaurant_tables").update(payload).eq("id", table.id));
-    else ({ error: err } = await supabase.from("restaurant_tables").insert(payload));
-    setSaving(false);
-    if (err) { toasts.error(err.message); return; }
-    toasts.success(`${SpaceLabel} ${table ? "updated" : "added"}`);
-    onSaved();
+    try {
+      await queueTableSave(storeId, {
+        id: table?.id ?? newId(),
+        table_number: tableNumber.trim(),
+        seats: Number(seats) || 4,
+        section: section.trim() || null,
+        status,
+        location_id: table?.location_id ?? locId,
+      });
+      toasts.success(`${SpaceLabel} ${table ? "updated" : "added"}${typeof navigator !== "undefined" && navigator.onLine === false ? " offline — will sync" : ""}`);
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : `Could not save ${spaceLabel}`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -314,6 +343,10 @@ function DeleteTableConfirm({ table, toasts, onClose, onDeleted }: { table: Rest
   const SpaceLabel = isHospitality ? "Space" : "Table";
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toasts.info(`Deleting a ${spaceLabel} needs a connection. Reconnect to continue.`);
+      return;
+    }
     setBusy(true);
     const { error } = await supabase.from("restaurant_tables").delete().eq("id", table.id);
     setBusy(false);

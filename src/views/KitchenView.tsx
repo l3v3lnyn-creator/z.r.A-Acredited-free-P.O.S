@@ -40,14 +40,15 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
-    let q = supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").order("created_at", { ascending: true });
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    if (filter === "active") q = q.in("status", ["sent", "preparing"]);
-    else if (filter === "ready") q = q.in("status", ["ready"]);
-    else q = q.in("status", ["sent", "preparing", "ready", "served"]);
-    const { data, error } = await q;
-    if (error) { toasts.error(error.message); }
-    else {
+    try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      let q = supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").order("created_at", { ascending: true });
+      if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
+      if (filter === "active") q = q.in("status", ["sent", "preparing"]);
+      else if (filter === "ready") q = q.in("status", ["ready"]);
+      else q = q.in("status", ["sent", "preparing", "ready", "served"]);
+      const { data, error } = await q;
+      if (error) return;
       const sorted = ((data as (RestaurantOrder & { restaurant_order_items?: OrderItem[] })[]) ?? [])
         .map((o) => ({ ...o, items: o.restaurant_order_items ?? [] }))
         .sort((a, b) => {
@@ -58,9 +59,12 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
           return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
         });
       setTickets(sorted);
+    } catch {
+      /* offline: keep the tickets already on screen */
+    } finally {
+      if (showSpinner) setLoading(false);
     }
-    if (showSpinner) setLoading(false);
-  }, [locationId, filter, toasts.error]);
+  }, [locationId, filter]);
 
   useEffect(() => { load(); const interval = setInterval(() => load(false), 5000); return () => clearInterval(interval); }, [load]);
 
@@ -93,7 +97,16 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
     return true;
   };
 
+  const offlineKitchen = () => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toasts.info("Kitchen updates need a connection. Reconnect to continue.");
+      return true;
+    }
+    return false;
+  };
+
   const updateItemStatus = async (item: OrderItem, status: OrderItem["status"]) => {
+    if (offlineKitchen()) return;
     const { error } = await supabase.from("restaurant_order_items").update({ status, updated_at: new Date().toISOString() }).eq("id", item.id);
     if (error) { toasts.error(error.message); return; }
     const ticket = tickets.find((t) => t.id === item.order_id);
@@ -120,6 +133,7 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
     // selected, and could close the whole ticket prematurely.
     const activeItems = ticket.items.filter((i) => (i.status === "pending" || i.status === "preparing") && stationMatches(i));
     if (activeItems.length === 0) return;
+    if (offlineKitchen()) return;
     const { error } = await supabase.from("restaurant_order_items").update({ status: "ready", updated_at: new Date().toISOString() }).in("id", activeItems.map((i) => i.id));
     if (error) { toasts.error(error.message); return; }
     const updatedIds = new Set(activeItems.map((i) => i.id));
@@ -134,6 +148,7 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
   const updateAllServed = async (ticket: KitchenTicket) => {
     const readyItems = ticket.items.filter((i) => i.status === "ready");
     if (readyItems.length === 0) return;
+    if (offlineKitchen()) return;
     await supabase.from("restaurant_order_items").update({ status: "served", updated_at: new Date().toISOString() }).in("id", readyItems.map((i) => i.id));
     await supabase.from("restaurant_orders").update({ status: "served", updated_at: new Date().toISOString() }).eq("id", ticket.id);
     toasts.success(`Order ${ticket.order_number} served`);
