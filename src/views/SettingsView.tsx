@@ -712,10 +712,10 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
         </div>
       </div>
     </div>
-  );
-}
+  </div>
+);
 
-{showCustomModal && (
+const CustomEnvModal = () => (
   <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
     <div className="space-y-4">
       <Field label="Name" value={customName} onChange={setCustomName} />
@@ -732,7 +732,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
       </div>
     </div>
   </Modal>
-)}
+);
 
 function ZraSection({ zra, setZra, toasts, onSave, saving, provider, setProvider, onToggleEnabled, savingToggle }: {
   zra: ZraConfig;
