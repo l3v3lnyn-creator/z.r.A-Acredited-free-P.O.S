@@ -134,8 +134,6 @@ export interface PrinterSettings {
   show_change: boolean; show_receipt_number: boolean; show_datetime: boolean;
   bluetooth_device_id: string | null; bluetooth_device_name: string | null;
   last_tested_at: string | null; last_test_result: string | null;
-  header_text: string; beep_on_print: boolean; open_drawer: boolean; cut_paper: boolean;
-  kitchen_printer_name: string; kitchen_auto_print: boolean;
   created_at: string; updated_at: string;
 }
 

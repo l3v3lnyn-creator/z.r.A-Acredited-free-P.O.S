@@ -1,22 +1,13 @@
 import { useEffect, useState } from "react";
-import { FUNCTIONS_URL } from "../lib/supabase";
+import { supabase, FUNCTIONS_URL } from "../lib/supabase";
 import type { ZraConfig, MmConfig, CompanySettings, PrinterSettings, OtherSettings, InventoryLocation } from "../lib/types";
 import { testMmProvider, type MmProvider } from "../lib/mobileMoney";
 import { testZraConnection } from "../lib/zra";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
-import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, isDesktopRawSupported, listDesktopPrinters, type DesktopPrinterInfo } from "../lib/printer";
-import { BUILT_IN_ENVS, useBusinessMode, type BusinessMode, type BuiltInBusinessMode, type CustomEnvironment } from "../hooks/useBusinessMode";
-import { getActiveStoreId } from "../lib/activeStore";
-import {
-  readCachedSettings,
-  refreshSettings,
-  saveConfigRow,
-  saveLocation,
-  settingsOffline,
-  type SettingsSnapshot,
-} from "../lib/repo/settings";
+import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported } from "../lib/printer";
+import { useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
 type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "";
@@ -49,166 +40,74 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingOther, setSavingOther] = useState(false);
   const [open, setOpen] = useState<Section>("environment");
-  const { mode, setMode, customEnvironments, saveCustomEnv, deleteCustomEnv, getEnvMeta } = useBusinessMode();
-  const [showCustomModal, setShowCustomModal] = useState(false);
-  const [customName, setCustomName] = useState("");
-  const [customArchetype, setCustomArchetype] = useState<BuiltInBusinessMode>("retail");
-  const [customDesc, setCustomDesc] = useState("");
-
-  const applySnapshot = (snapshot: SettingsSnapshot) => {
-    setZra(snapshot.zra);
-    setZraProvider(
-      snapshot.zra && hasDigitaxKey(snapshot.zra.digitax_api_key)
-        ? "digitax"
-        : snapshot.zra && hasVsdcKey(snapshot.zra.api_key)
-          ? "vsdc"
-          : "digitax",
-    );
-    setMm(snapshot.mm);
-    setCompany(snapshot.company);
-    setPrinter(snapshot.printer);
-    setOther(snapshot.other);
-    setLocations(snapshot.locations);
-  };
+  const { mode, setMode } = useBusinessMode();
 
   const saveBusinessMode = async (newMode: string) => {
-    const storeId = getActiveStoreId();
-    if (!storeId) return;
-    try {
-      const existing = other ?? (await readCachedSettings(storeId)).other;
-      const saved = await saveConfigRow(storeId, "other_settings", {
-        ...(existing ?? {}),
-        business_mode: newMode,
-        currency_code: existing?.currency_code ?? "ZMW",
-        currency_symbol: existing?.currency_symbol ?? "K",
-        tax_inclusive: existing?.tax_inclusive ?? true,
-        low_stock_alerts: existing?.low_stock_alerts ?? true,
-      });
-      setOther(saved as unknown as OtherSettings);
-      toasts.success(
-        settingsOffline()
-          ? `Switched to ${newMode} mode — saved offline, will sync`
-          : `Switched to ${newMode} mode`,
-      );
-    } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not save mode");
+    const { data: existing } = await supabase.from("other_settings").select("id").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const row = existing as { id: string } | null;
+    if (row) {
+      await supabase.from("other_settings").update({ business_mode: newMode, updated_at: new Date().toISOString() }).eq("id", row.id);
+    } else {
+      await supabase.from("other_settings").insert({ business_mode: newMode, currency_code: "ZMW", currency_symbol: "K", tax_inclusive: true, low_stock_alerts: true });
     }
+    toasts.success(`Switched to ${newMode} mode`);
   };
 
-  const chooseMode = (next: string) => {
+  const chooseMode = (next: "retail" | "restaurant" | "hospitality") => {
     if (next === mode) return;
     setMode(next);
     void saveBusinessMode(next);
   };
 
-  const currentMeta = getEnvMeta(mode);
-  const modeLabel = currentMeta.name;
+  const modeLabel = mode === "retail" ? "Retail" : mode === "restaurant" ? "Restaurant" : "Hospitality";
 
-  const handleCreateCustom = async () => {
-    if (!customName.trim()) { toasts.error("Enter a name for the environment"); return; }
-    const archetype = BUILT_IN_ENVS[customArchetype];
-    const id = `custom_${Date.now()}`;
-    const env: CustomEnvironment = {
-      id,
-      name: customName.trim(),
-      archetype: customArchetype,
-      theme: customArchetype,
-      description: customDesc.trim() || `Custom ${customName} environment based on ${archetype.name}.`,
-      itemLabel: archetype.itemLabel,
-      categoryLabel: archetype.categoryLabel,
-      locationLabel: archetype.locationLabel,
-      ticketLabel: archetype.ticketLabel,
-      enableBarcodes: archetype.id === "retail" || archetype.id === "pharmacy",
-      enableKitchen: archetype.id === "restaurant" || archetype.id === "hospitality",
-      enableFloor: archetype.id === "restaurant" || archetype.id === "hospitality" || archetype.id === "mechanic",
-      enableExpiry: archetype.id === "pharmacy",
-      enableJobCards: archetype.id === "mechanic",
-      enableZra: true,
-      createdAt: new Date().toISOString(),
-    };
-    await saveCustomEnv(env);
-    setCustomName("");
-    setCustomDesc("");
-    setShowCustomModal(false);
-    toasts.success(`Created ${env.name}`);
-  };
-
-  const getEnvIcon = (modeId: string, archetype?: string) => {
-    const arch = archetype || (modeId in BUILT_IN_ENVS ? modeId : "retail");
-    if (arch === "retail") return <StoreIcon />;
-    if (arch === "restaurant") return <RestaurantIcon />;
-    if (arch === "hospitality") return <HospitalityIcon />;
-    if (arch === "pharmacy") return <PharmacyIcon />;
-    if (arch === "mechanic") return <MechanicIcon />;
-    if (arch === "services") return <ServicesIcon />;
-    return <StoreIcon />;
-  };
-
-  const allEnvs = [
-    ...Object.values(BUILT_IN_ENVS),
-    ...customEnvironments,
-  ];
-
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      setLoading(false);
-      return;
-    }
-
+  const load = async () => {
     setLoading(true);
-    try {
-      // Cache-first: render whatever is stored locally immediately, even with
-      // no network. This is what keeps Settings usable offline.
-      applySnapshot(await readCachedSettings(storeId));
-    } finally {
-      setLoading(false);
+    const [zraRes, mmRes, coRes, prRes, otRes, locRes] = await Promise.all([
+      supabase.from("zra_config").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("mobile_money_config").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("company_settings").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("printer_settings").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("other_settings").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("inventory_locations").select("*").order("name", { ascending: true }),
+    ]);
+    if (zraRes.error) {
+      toasts.error(zraRes.error.message);
+    } else {
+      const saved = (zraRes.data as ZraConfig) ?? null;
+      setZra(saved);
+      setZraProvider(saved && hasDigitaxKey(saved.digitax_api_key) ? "digitax" : saved && hasVsdcKey(saved.api_key) ? "vsdc" : "digitax");
     }
-
-    if (settingsOffline()) return;
-
-    try {
-      const fresh = await refreshSettings(storeId);
-      if (fresh) applySnapshot(fresh);
-    } catch {
-      // Offline / server unreachable: the cached view above stands.
-    }
+    if (mmRes.error) toasts.error(mmRes.error.message); else setMm((mmRes.data as MmConfig) ?? null);
+    if (coRes.error) toasts.error(coRes.error.message); else setCompany((coRes.data as CompanySettings) ?? null);
+    if (prRes.error) toasts.error(prRes.error.message); else setPrinter((prRes.data as PrinterSettings) ?? null);
+    if (otRes.error) toasts.error(otRes.error.message); else setOther((otRes.data as OtherSettings) ?? null);
+    if (locRes.error) toasts.error(locRes.error.message); else setLocations((locRes.data as InventoryLocation[]) ?? []);
+    setLoading(false);
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
   const saveZra = async (): Promise<boolean> => {
     if (!zra) return false;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return false;
-    }
     setSavingZra(true);
     const useDigitax = zraProvider === "digitax";
-    try {
-      const saved = await saveConfigRow(storeId, "zra_config", {
-        ...zra,
-        api_key: useDigitax ? "" : zra.api_key.trim(),
-        base_url: zra.base_url.trim(), tpin: zra.tpin.trim(),
-        branch_id: zra.branch_id.trim(), device_id: zra.device_id.trim(),
-        merchant_no: zra.merchant_no.trim(), vsdc_serial: zra.vsdc_serial.trim(),
-        environment: zra.environment, timeout: zra.timeout,
-        digitax_api_key: useDigitax ? zra.digitax_api_key.trim() : "",
-        digitax_base_url: zra.digitax_base_url.trim(),
-        digitax_environment: zra.digitax_environment,
-        zra_enabled: zra.zra_enabled,
-      });
-      setZra(saved as unknown as ZraConfig);
-    } catch (err) {
-      setSavingZra(false);
-      toasts.error(err instanceof Error ? err.message : "Could not save ZRA settings");
-      return false;
-    }
+    const { error } = await supabase.from("zra_config").update({
+      api_key: useDigitax ? "" : zra.api_key.trim(),
+      base_url: zra.base_url.trim(), tpin: zra.tpin.trim(),
+      branch_id: zra.branch_id.trim(), device_id: zra.device_id.trim(),
+      merchant_no: zra.merchant_no.trim(), vsdc_serial: zra.vsdc_serial.trim(),
+      environment: zra.environment, timeout: zra.timeout,
+      digitax_api_key: useDigitax ? zra.digitax_api_key.trim() : "",
+      digitax_base_url: zra.digitax_base_url.trim(),
+      digitax_environment: zra.digitax_environment,
+      zra_enabled: zra.zra_enabled,
+      updated_at: new Date().toISOString(),
+    }).eq("id", zra.id);
     setSavingZra(false);
-
-    if (settingsOffline()) {
-      toasts.success("ZRA settings saved offline — they will upload when the network returns.");
-      return true;
+    if (error) {
+      toasts.error(error.message);
+      return false;
     }
 
     if (!zra.zra_enabled) {
@@ -240,60 +139,41 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const setZraEnabled = async (enabled: boolean) => {
     if (!zra) return;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return;
-    }
     setSavingZraToggle(true);
-    try {
-      const saved = await saveConfigRow(storeId, "zra_config", { ...zra, zra_enabled: enabled });
-      setZra(saved as unknown as ZraConfig);
-    } catch (err) {
-      setSavingZraToggle(false);
-      toasts.error(err instanceof Error ? err.message : "Could not update ZRA compliance");
+    const { error } = await supabase.from("zra_config").update({
+      zra_enabled: enabled,
+      updated_at: new Date().toISOString(),
+    }).eq("id", zra.id);
+    setSavingZraToggle(false);
+    if (error) {
+      toasts.error(error.message);
       return;
     }
-    setSavingZraToggle(false);
-    const suffix = settingsOffline() ? " Saved offline — will sync." : "";
+    setZra({ ...zra, zra_enabled: enabled });
     toasts.success(
       enabled
-        ? `ZRA compliance enabled — sales will be fiscalised.${suffix}`
-        : `ZRA compliance disabled — sales will be recorded without fiscalisation.${suffix}`,
+        ? "ZRA compliance enabled — sales will be fiscalised."
+        : "ZRA compliance disabled — sales will be recorded without fiscalisation.",
     );
   };
 
   const saveMm = async () => {
     if (!mm) return;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return;
-    }
     setSavingMm(true);
-    try {
-      const saved = await saveConfigRow(storeId, "mobile_money_config", {
-        ...mm,
-        mtn_subscription_key: mm.mtn_subscription_key, mtn_api_user: mm.mtn_api_user, mtn_api_key: mm.mtn_api_key,
-        mtn_target_environment: mm.mtn_target_environment, mtn_base_url: mm.mtn_base_url,
-        mtn_business_msisdn: mm.mtn_business_msisdn,
-        airtel_client_id: mm.airtel_client_id, airtel_client_secret: mm.airtel_client_secret,
-        airtel_base_url: mm.airtel_base_url, airtel_country: mm.airtel_country, airtel_currency: mm.airtel_currency,
-        airtel_business_msisdn: mm.airtel_business_msisdn,
-        zamtel_api_key: mm.zamtel_api_key, zamtel_base_url: mm.zamtel_base_url, zamtel_merchant_code: mm.zamtel_merchant_code,
-        zamtel_business_msisdn: mm.zamtel_business_msisdn,
-        callback_url: mm.callback_url, environment: mm.environment, manual_mode: mm.manual_mode,
-      });
-      setMm(saved as unknown as MmConfig);
-    } catch (err) {
-      setSavingMm(false);
-      toasts.error(err instanceof Error ? err.message : "Could not save mobile money settings");
-      return;
-    }
+    const { error } = await supabase.from("mobile_money_config").update({
+      mtn_subscription_key: mm.mtn_subscription_key, mtn_api_user: mm.mtn_api_user, mtn_api_key: mm.mtn_api_key,
+      mtn_target_environment: mm.mtn_target_environment, mtn_base_url: mm.mtn_base_url,
+      mtn_business_msisdn: mm.mtn_business_msisdn,
+      airtel_client_id: mm.airtel_client_id, airtel_client_secret: mm.airtel_client_secret,
+      airtel_base_url: mm.airtel_base_url, airtel_country: mm.airtel_country, airtel_currency: mm.airtel_currency,
+      airtel_business_msisdn: mm.airtel_business_msisdn,
+      zamtel_api_key: mm.zamtel_api_key, zamtel_base_url: mm.zamtel_base_url, zamtel_merchant_code: mm.zamtel_merchant_code,
+      zamtel_business_msisdn: mm.zamtel_business_msisdn,
+      callback_url: mm.callback_url, environment: mm.environment, manual_mode: mm.manual_mode, updated_at: new Date().toISOString(),
+    }).eq("id", mm.id);
     setSavingMm(false);
-
-    if (settingsOffline()) {
-      toasts.success("Mobile money settings saved offline — they will upload when the network returns.");
+    if (error) {
+      toasts.error(error.message);
       return;
     }
 
@@ -321,10 +201,6 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
    * first (and the hint is shown under each provider).
    */
   const testMm = async (provider: MmProvider) => {
-    if (settingsOffline()) {
-      toasts.info("Connect to the internet to test provider credentials.");
-      return;
-    }
     setTestingMm(provider);
     const result = await testMmProvider(provider);
     setTestingMm(null);
@@ -334,92 +210,75 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const saveCompany = async () => {
     if (!company) return;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return;
-    }
     setSavingCompany(true);
-    try {
-      const saved = await saveConfigRow(storeId, "company_settings", {
-        ...company,
-        company_name: company.company_name, address: company.address, city: company.city,
-        country: company.country, tin: company.tin, phone: company.phone, email: company.email,
-        logo_url: company.logo_url,
-      });
-      setCompany(saved as unknown as CompanySettings);
-      toasts.success(settingsOffline() ? "Company settings saved offline — will sync" : "Company settings saved");
-    } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not save company settings");
-    } finally {
-      setSavingCompany(false);
+    const payload = {
+      company_name: company.company_name, address: company.address, city: company.city,
+      country: company.country, tin: company.tin, phone: company.phone, email: company.email,
+      logo_url: company.logo_url, updated_at: new Date().toISOString(),
+    };
+    let error;
+    if (company.id) {
+      ({ error } = await supabase.from("company_settings").update(payload).eq("id", company.id));
+    } else {
+      const { data, error: insErr } = await supabase.from("company_settings").insert(payload).select("*").maybeSingle();
+      error = insErr;
+      if (data) setCompany(data as CompanySettings);
     }
+    setSavingCompany(false);
+    if (error) toasts.error(error.message); else toasts.success("Company settings saved");
   };
 
   const savePrinter = async () => {
     if (!printer) return;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return;
-    }
     setSavingPrinter(true);
-    try {
-      const saved = await saveConfigRow(storeId, "printer_settings", {
-        ...printer,
-        connection_type: printer.connection_type, printer_name: printer.printer_name,
-        paper_width: printer.paper_width, ip_address: printer.ip_address, port: printer.port,
-        copies: printer.copies, footer_text: printer.footer_text, auto_print: printer.auto_print,
-        font_size: printer.font_size, show_logo: printer.show_logo, show_cashier_name: printer.show_cashier_name,
-        show_tax_breakdown: printer.show_tax_breakdown, show_barcode: printer.show_barcode,
-        header_alignment: printer.header_alignment, line_spacing: printer.line_spacing, margin: printer.margin,
-        show_company_name: printer.show_company_name, show_company_address: printer.show_company_address,
-        show_company_tin: printer.show_company_tin, show_company_phone: printer.show_company_phone,
-        show_customer_name: printer.show_customer_name, show_payment_method: printer.show_payment_method,
-        show_change: printer.show_change, show_receipt_number: printer.show_receipt_number,
-        show_datetime: printer.show_datetime,
-        bluetooth_device_id: printer.bluetooth_device_id ?? null,
-        bluetooth_device_name: printer.bluetooth_device_name ?? null,
-        last_tested_at: printer.last_tested_at ?? null,
-        last_test_result: printer.last_test_result ?? null,
-        header_text: printer.header_text ?? "",
-        beep_on_print: Boolean(printer.beep_on_print),
-        open_drawer: Boolean(printer.open_drawer),
-        cut_paper: printer.cut_paper !== false,
-        kitchen_printer_name: printer.kitchen_printer_name ?? "",
-        kitchen_auto_print: Boolean(printer.kitchen_auto_print),
-      });
-      setPrinter(saved as unknown as PrinterSettings);
-      toasts.success(settingsOffline() ? "Printer settings saved offline — will sync" : "Printer settings saved");
-    } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not save printer settings");
-    } finally {
-      setSavingPrinter(false);
+    const payload = {
+      connection_type: printer.connection_type, printer_name: printer.printer_name,
+      paper_width: printer.paper_width, ip_address: printer.ip_address, port: printer.port,
+      copies: printer.copies, footer_text: printer.footer_text, auto_print: printer.auto_print,
+      font_size: printer.font_size, show_logo: printer.show_logo, show_cashier_name: printer.show_cashier_name,
+      show_tax_breakdown: printer.show_tax_breakdown, show_barcode: printer.show_barcode,
+      header_alignment: printer.header_alignment, line_spacing: printer.line_spacing, margin: printer.margin,
+      show_company_name: printer.show_company_name, show_company_address: printer.show_company_address,
+      show_company_tin: printer.show_company_tin, show_company_phone: printer.show_company_phone,
+      show_customer_name: printer.show_customer_name, show_payment_method: printer.show_payment_method,
+      show_change: printer.show_change, show_receipt_number: printer.show_receipt_number,
+      show_datetime: printer.show_datetime,
+      bluetooth_device_id: printer.bluetooth_device_id ?? null,
+      bluetooth_device_name: printer.bluetooth_device_name ?? null,
+      last_tested_at: printer.last_tested_at ?? null,
+      last_test_result: printer.last_test_result ?? null,
+      updated_at: new Date().toISOString(),
+    };
+    let error;
+    if (printer.id) {
+      ({ error } = await supabase.from("printer_settings").update(payload).eq("id", printer.id));
+    } else {
+      const { data, error: insErr } = await supabase.from("printer_settings").insert(payload).select("*").maybeSingle();
+      error = insErr;
+      if (data) setPrinter(data as PrinterSettings);
     }
+    setSavingPrinter(false);
+    if (error) toasts.error(error.message); else toasts.success("Printer settings saved");
   };
 
   const saveOther = async () => {
     if (!other) return;
-    const storeId = getActiveStoreId();
-    if (!storeId) {
-      toasts.error("No active store");
-      return;
-    }
     setSavingOther(true);
-    try {
-      const saved = await saveConfigRow(storeId, "other_settings", {
-        ...other,
-        currency_code: other.currency_code, currency_symbol: other.currency_symbol,
-        tax_inclusive: other.tax_inclusive, receipt_header: other.receipt_header,
-        low_stock_alerts: other.low_stock_alerts,
-      });
-      setOther(saved as unknown as OtherSettings);
-      toasts.success(settingsOffline() ? "Settings saved offline — will sync" : "Settings saved");
-    } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not save settings");
-    } finally {
-      setSavingOther(false);
+    const payload = {
+      currency_code: other.currency_code, currency_symbol: other.currency_symbol,
+      tax_inclusive: other.tax_inclusive, receipt_header: other.receipt_header,
+      low_stock_alerts: other.low_stock_alerts, updated_at: new Date().toISOString(),
+    };
+    let error;
+    if (other.id) {
+      ({ error } = await supabase.from("other_settings").update(payload).eq("id", other.id));
+    } else {
+      const { data, error: insErr } = await supabase.from("other_settings").insert(payload).select("*").maybeSingle();
+      error = insErr;
+      if (data) setOther(data as OtherSettings);
     }
+    setSavingOther(false);
+    if (error) toasts.error(error.message); else toasts.success("Settings saved");
   };
 
   if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
@@ -434,7 +293,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
         <div className="space-y-4 pb-8">
           {/* Environment */}
-          <SectionCard title="Environment & Business Hub" isOpen={open === "environment"} onToggle={() => setOpen(open === "environment" ? "" : "environment")}>
+          <SectionCard title="Environment" isOpen={open === "environment"} onToggle={() => setOpen(open === "environment" ? "" : "environment")}>
             <div className="relative overflow-hidden rounded-2xl bg-ink-950 p-5 shadow-2xl ring-1 ring-white/10 sm:p-6">
               {/* Ambient light + grid: purely decorative. */}
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(47,146,105,0.22),transparent_45%),radial-gradient(circle_at_bottom_right,rgba(224,137,11,0.18),transparent_45%)]" />
@@ -447,23 +306,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/60 backdrop-blur">
                     <SparkleIcon /> Workspace experience
                   </span>
-                  <div className="flex items-center gap-2">
-                    {customEnvironments.some((e) => e.id === mode) && (
-                      <button
-                        onClick={() => deleteCustomEnv(mode)}
-                        className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20"
-                      >
-                        Delete custom
-                      </button>
-                    )}
-                    <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-white/70 backdrop-blur">
-                      <span className="relative flex h-2 w-2">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                      </span>
-                      Active: {modeLabel}
+                  <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-white/70 backdrop-blur">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                     </span>
-                  </div>
+                    Active: {modeLabel}
+                  </span>
                 </div>
 
                 <h3 className="mt-4 text-2xl font-semibold tracking-tight text-white sm:text-[28px]">
@@ -473,30 +322,40 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   </span>
                 </h3>
                 <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-white/60">
-                  Choose the environment that matches how you sell. Each environment features distinctive color styling and adapted workflows.
+                  Choose the environment that matches how you sell. The register, navigation and tools adapt instantly.
                 </p>
 
-                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {allEnvs.map((env) => (
-                    <EnvironmentCard
-                      key={env.id}
-                      selected={mode === env.id}
-                      onSelect={() => chooseMode(env.id)}
-                      theme={env.theme}
-                      title={env.name}
-                      subtitle={env.id in BUILT_IN_ENVS ? BUILT_IN_ENVS[env.id as BuiltInBusinessMode].subtitle : "Custom environment"}
-                      description={env.description}
-                      features={env.id in BUILT_IN_ENVS ? BUILT_IN_ENVS[env.id as BuiltInBusinessMode].features : []}
-                      icon={getEnvIcon(env.id, env.archetype)}
-                    />
-                  ))}
-                  <button
-                    onClick={() => setShowCustomModal(true)}
-                    className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-white/10 bg-white/5 p-4 text-white/50 transition-colors hover:border-white/30 hover:text-white"
-                  >
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
-                    <span className="text-sm font-medium">Create custom environment</span>
-                  </button>
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <EnvironmentCard
+                    selected={mode === "retail"}
+                    onSelect={() => chooseMode("retail")}
+                    theme="retail"
+                    title="Retail"
+                    subtitle="Store / shop checkout"
+                    description="A fast product-first register built for busy counters."
+                    features={["Barcode checkout", "Stock control", "Departments"]}
+                    icon={<StoreIcon />}
+                  />
+                  <EnvironmentCard
+                    selected={mode === "restaurant"}
+                    onSelect={() => chooseMode("restaurant")}
+                    theme="restaurant"
+                    title="Restaurant"
+                    subtitle="Table service & kitchen"
+                    description="A service-first flow that keeps tables and tickets moving."
+                    features={["Table service", "Kitchen display", "Course routing"]}
+                    icon={<RestaurantIcon />}
+                  />
+                  <EnvironmentCard
+                    selected={mode === "hospitality"}
+                    onSelect={() => chooseMode("hospitality")}
+                    theme="hospitality"
+                    title="Hospitality"
+                    subtitle="Hotels, lodges & venues"
+                    description="A guest-first workspace with front desk, floor service, menu and kitchen."
+                    features={["Front desk", "Floor service", "Menu & kitchen"]}
+                    icon={<HospitalityIcon />}
+                  />
                 </div>
 
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 backdrop-blur">
@@ -542,23 +401,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               <PrinterSection printer={printer} setPrinter={setPrinter} toasts={toasts} onSave={savePrinter} saving={savingPrinter} />
             ) : (
               <EmptyState title="No printer configured" description="Set up a receipt printer to issue printed receipts." action={
-                <button className="btn-primary" onClick={() => setPrinter({
-            id: "", connection_type: "usb", printer_name: "", paper_width: 80,
-            ip_address: "", port: 9100, copies: 1, footer_text: "",
-            auto_print: false, font_size: "medium", show_logo: true,
-            show_cashier_name: true, show_tax_breakdown: true,
-            show_barcode: false, header_alignment: "center",
-            line_spacing: "normal", margin: 0, show_company_name: true,
-            show_company_address: true, show_company_tin: true,
-            show_company_phone: false, show_customer_name: true,
-            show_payment_method: true, show_change: true,
-            show_receipt_number: true, show_datetime: true,
-            bluetooth_device_id: null, bluetooth_device_name: null,
-            last_tested_at: null, last_test_result: null,
-            header_text: "", beep_on_print: false, open_drawer: false,
-            cut_paper: true, kitchen_printer_name: "", kitchen_auto_print: false,
-            created_at: "", updated_at: ""
-          })}>Add printer</button>
+                <button className="btn-primary" onClick={() => setPrinter({ id: "", connection_type: "usb", printer_name: "", paper_width: 80, ip_address: "", port: 9100, copies: 1, footer_text: "", auto_print: false, font_size: "medium", show_logo: true, show_cashier_name: true, show_tax_breakdown: true, show_barcode: false, header_alignment: "center", line_spacing: "normal", margin: 0, show_company_name: true, show_company_address: true, show_company_tin: true, show_company_phone: false, show_customer_name: true, show_payment_method: true, show_change: true, show_receipt_number: true, show_datetime: true, bluetooth_device_id: null, bluetooth_device_name: null, last_tested_at: null, last_test_result: null, created_at: "", updated_at: "" })}>Add printer</button>
               } />
             )}
           </SectionCard>
@@ -594,18 +437,8 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             ) : (
               <EmptyState title="No ZRA configuration" description="Add your TPIN and DigiTax API key to enable Smart Invoice fiscalisation." action={
                 <button className="btn-primary" onClick={async () => {
-                  const storeId = getActiveStoreId();
-                  if (!storeId) { toasts.error("No active store"); return; }
-                  try {
-                    const saved = await saveConfigRow(storeId, "zra_config", {
-                      tpin: "", branch_id: "001", currency: "ZMW", environment: "production",
-                      timeout: 30, digitax_environment: "production", zra_enabled: false,
-                    });
-                    setZra(saved as unknown as ZraConfig);
-                    toasts.success(settingsOffline() ? "ZRA config created offline — will sync" : "ZRA config created");
-                  } catch (err) {
-                    toasts.error(err instanceof Error ? err.message : "Could not create ZRA config");
-                  }
+                  const { data, error } = await supabase.from("zra_config").insert({ tpin: "", branch_id: "001", currency: "ZMW", environment: "production", timeout: 30, digitax_environment: "production" }).select("*").maybeSingle();
+                  if (error) toasts.error(error.message); else setZra((data as ZraConfig) ?? null);
                 }}>Create config</button>
               } />
             )}
@@ -710,34 +543,6 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             </SectionCard>
           )}
         </div>
-
-        {/* showCustomModal && (
-          <Modal open={true} onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
-            <div className="space-y-4">
-              <Field label="Name" value={customName} onChange={setCustomName} placeholder="e.g. Hardware Store, Clinic, Car Wash" />
-              <div>
-                <span className="label">Based on archetype</span>
-                <select
-                  className="input"
-                  value={customArchetype}
-                  onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}
-                >
-                  {Object.values(BUILT_IN_ENVS).map((e) => (
-                    <option key={e.id} value={e.id}>{e.name} — {e.subtitle}</option>
-                  ))}
-                </select>
-                <p className="mt-1 text-xs text-ink-500">
-                  The archetype decides the register layout, tabs and printing behaviour. Your custom name and colour theme make it unique.
-                </p>
-              </div>
-              <Field label="Description" value={customDesc} onChange={setCustomDesc} placeholder="What this environment is used for" />
-              <div className="flex justify-end gap-2">
-                <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
-                <button className="btn-primary" onClick={handleCreateCustom}>Create environment</button>
-              </div>
-            </div>
-          </Modal>
-        )*/}
       </div>
     </div>
   );
@@ -1122,57 +927,7 @@ const environmentThemes = {
     chip: "border-sky-200/20 bg-sky-50/10 text-sky-50/90",
     check: "bg-sky-300 text-sky-950",
   },
-  pharmacy: {
-    gradient: "from-emerald-400 via-teal-500 to-green-700",
-    ring: "ring-emerald-200/40",
-    glow: "bg-emerald-400/35",
-    iconSelected: "bg-white text-emerald-700",
-    chip: "border-emerald-200/20 bg-emerald-50/10 text-emerald-50/90",
-    check: "bg-emerald-300 text-emerald-950",
-  },
-  mechanic: {
-    gradient: "from-slate-500 via-gray-600 to-slate-800",
-    ring: "ring-slate-300/40",
-    glow: "bg-slate-400/35",
-    iconSelected: "bg-white text-slate-700",
-    chip: "border-slate-200/20 bg-slate-50/10 text-slate-50/90",
-    check: "bg-slate-300 text-slate-950",
-  },
-  services: {
-    gradient: "from-violet-400 via-purple-500 to-indigo-700",
-    ring: "ring-violet-200/40",
-    glow: "bg-violet-400/35",
-    iconSelected: "bg-white text-violet-700",
-    chip: "border-violet-200/20 bg-violet-50/10 text-violet-50/90",
-    check: "bg-violet-300 text-violet-950",
-  },
 } as const;
-
-function PharmacyIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z" />
-      <path d="m8.5 8.5 7 7" />
-    </svg>
-  );
-}
-
-function MechanicIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.77 3.77Z" />
-    </svg>
-  );
-}
-
-function ServicesIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-  );
-}
 
 function SparkleIcon() {
   return (
@@ -1244,15 +999,8 @@ function CreateMmConfig({ toasts, onCreate }: { toasts: Toasts; onCreate: (c: Mm
       title="No mobile money configuration"
       description="Create a config to enable USSD push payments."
       action={<button className="btn-primary" onClick={async () => {
-        const storeId = getActiveStoreId();
-        if (!storeId) { toasts.error("No active store"); return; }
-        try {
-          const saved = await saveConfigRow(storeId, "mobile_money_config", { environment: "production" });
-          onCreate(saved as unknown as MmConfig);
-          toasts.success(settingsOffline() ? "Mobile money config created offline — will sync" : "Mobile money config created");
-        } catch (err) {
-          toasts.error(err instanceof Error ? err.message : "Could not create mobile money config");
-        }
+        const { data, error } = await supabase.from("mobile_money_config").insert({ environment: "production" }).select("*").maybeSingle();
+        if (error) toasts.error(error.message); else onCreate((data as MmConfig) ?? null);
       }}>Create config</button>}
     />
   );
@@ -1297,18 +1045,12 @@ function LocationsSection({ locations, toasts, onReload }: { locations: Inventor
 
   const add = async () => {
     if (!name.trim() || !code.trim()) { toasts.error("Name and code are required"); return; }
-    const storeId = getActiveStoreId();
-    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    try {
-      await saveLocation(storeId, { name, code, address: address.trim() || null });
-      toasts.success(settingsOffline() ? "Location added offline — will sync" : "Location added");
-      setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
-    } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not add location");
-    } finally {
-      setSaving(false);
-    }
+    const { error } = await supabase.from("inventory_locations").insert({ name: name.trim(), code: code.trim().toUpperCase(), address: address.trim() || null });
+    setSaving(false);
+    if (error) { toasts.error(error.message); return; }
+    toasts.success("Location added");
+    setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
   };
 
   return (
@@ -1363,27 +1105,9 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
   const [printingTest, setPrintingTest] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string; detail?: string } | null>(null);
-  const [desktopPrinters, setDesktopPrinters] = useState<DesktopPrinterInfo[]>([]);
-  const [loadingPrinters, setLoadingPrinters] = useState(false);
 
   const btSupported = isBluetoothSupported();
   const usbSupported = isWebUSBSupported();
-  const rawSupported = isDesktopRawSupported();
-
-  const refreshPrinters = async () => {
-    if (!rawSupported) return;
-    setLoadingPrinters(true);
-    try {
-      setDesktopPrinters(await listDesktopPrinters());
-    } finally {
-      setLoadingPrinters(false);
-    }
-  };
-
-  useEffect(() => {
-    if (rawSupported && printer.connection_type === "usb") void refreshPrinters();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawSupported, printer.connection_type]);
 
   async function handleTestConnection() {
     setTesting(true);
@@ -1450,44 +1174,6 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
         </div>
         <Field label="Printer name" value={printer.printer_name} onChange={(v) => setPrinter({ ...printer, printer_name: v })} />
 
-        {printer.connection_type === "usb" && rawSupported && (
-          <div className="sm:col-span-2 rounded-lg border border-ink-200 bg-white p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink-800">Installed Windows printer</p>
-                <p className="mt-0.5 text-xs text-ink-500">
-                  Receipts are sent as raw ESC/POS to this print queue, so the driver never reformats them.
-                </p>
-              </div>
-              <button
-                onClick={refreshPrinters}
-                disabled={loadingPrinters}
-                className="btn flex-shrink-0 border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
-              >
-                {loadingPrinters ? <Spinner size={14} /> : null}
-                Refresh
-              </button>
-            </div>
-            <select
-              className="input mt-2"
-              value={desktopPrinters.some((p) => p.name === printer.printer_name || p.displayName === printer.printer_name) ? printer.printer_name : ""}
-              onChange={(e) => setPrinter({ ...printer, printer_name: e.target.value })}
-            >
-              <option value="">{desktopPrinters.length ? "Select a printer…" : "No printers found"}</option>
-              {desktopPrinters.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.displayName}{p.isDefault ? " (default)" : ""}
-                </option>
-              ))}
-            </select>
-            {!desktopPrinters.length && (
-              <p className="mt-2 text-xs text-amber-700">
-                No Windows printers were found. Install the printer driver, then tap Refresh.
-              </p>
-            )}
-          </div>
-        )}
-
         {printer.connection_type === "bluetooth" && (
           <div className="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
             <div className="flex items-center justify-between gap-3">
@@ -1513,7 +1199,7 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           </div>
         )}
 
-        {printer.connection_type === "usb" && !rawSupported && !usbSupported && (
+        {printer.connection_type === "usb" && !usbSupported && (
           <div className="sm:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
             <p className="text-xs text-amber-700">WebUSB is not supported in this browser. Use Chrome or Edge on desktop to connect USB thermal printers. On mobile, switch to Bluetooth or Network connection.</p>
           </div>
@@ -1553,8 +1239,8 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           )}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
-          {printer.connection_type !== "none" && (
-            <button onClick={handleTestConnection} disabled={testing} className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50">
+          {printer.connection_type !== "network" && (
+            <button onClick={handleTestConnection} disabled={testing || printer.connection_type === "none"} className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50">
               {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
             </button>
           )}
@@ -1563,11 +1249,7 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
           </button>
         </div>
         {printer.connection_type === "network" && (
-          <p className="mt-2 text-[11px] text-ink-500">
-            {rawSupported
-              ? "Receipts are sent as raw ESC/POS straight to the printer on TCP port 9100, without the system print dialog."
-              : "Network printers are sent through the browser/Android print service. Use Print test receipt to verify the queue."}
-          </p>
+          <p className="mt-2 text-[11px] text-ink-500">Network printers are sent through the Android/browser print service. Use <span className="font-medium">Print test receipt</span> to verify the queue.</p>
         )}
         {testResult && (
           <div className={`mt-2 rounded-md p-2 text-xs ${testResult.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
@@ -1677,25 +1359,6 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
       <div className="flex justify-end">
         <button className="btn-primary" onClick={onSave} disabled={saving}>{saving ? <Spinner size={16} /> : null}Save printer</button>
       </div>
-
-      {showCustomModal && (
-        <Modal open onClose={() => setShowCustomModal(false)} title="Create custom environment" size="md">
-          <div className="space-y-4">
-            <Field label="Name" value={customName} onChange={setCustomName} />
-            <div>
-              <span className="label">Based on archetype</span>
-              <select className="input" value={customArchetype} onChange={(e) => setCustomArchetype(e.target.value as BuiltInBusinessMode)}>
-                {Object.values(BUILT_IN_ENVS).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-              </select>
-            </div>
-            <Field label="Description" value={customDesc} onChange={setCustomDesc} />
-            <div className="flex justify-end gap-2">
-              <button className="btn" onClick={() => setShowCustomModal(false)}>Cancel</button>
-              <button className="btn-primary" onClick={handleCreateCustom}>Create</button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

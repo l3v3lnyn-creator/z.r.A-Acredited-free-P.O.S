@@ -17,7 +17,7 @@ interface ServerOpResult {
   error?: string;
 }
 
-async function applyLocalSuccess(storeId: string, entity: string, entityId: string, result: ServerOpResult): Promise<void> {
+async function applyLocalSuccess(entity: string, entityId: string, result: ServerOpResult): Promise<void> {
   const ts = result.server_updated_at ?? new Date().toISOString();
   const patch = { updated_at: ts } as Record<string, unknown>;
 
@@ -33,23 +33,6 @@ async function applyLocalSuccess(storeId: string, entity: string, entityId: stri
     await db.menu_categories.update(entityId, patch);
   } else if (entity === "table") {
     await db.restaurant_tables.update(entityId, patch);
-  } else if (entity === "location") {
-    await db.locations.update(entityId, patch);
-  } else if (entity === "setting") {
-    // Settings are cached by table name, not row id, so locate the cached row
-    // whose value carries this id and stamp it with the server timestamp.
-    const rows = await db.settings.where({ store_id: storeId }).toArray();
-    for (const row of rows) {
-      const value = row.value as { id?: string } | null;
-      if (value && value.id === entityId) {
-        const nextValue = { ...value, updated_at: ts };
-        // The server is unique per store, so it may already own this row with
-        // a different id. Adopt the canonical id so later edits keep updating
-        // the same record instead of creating another one.
-        if (result.server_id) nextValue.id = result.server_id;
-        await db.settings.put({ ...row, value: nextValue });
-      }
-    }
   }
 }
 
@@ -112,7 +95,7 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
     if (!op) continue;
 
     if (result.status === "applied" || result.status === "duplicate") {
-      await applyLocalSuccess(storeId, op.entity, op.entity_id, result);
+      await applyLocalSuccess(op.entity, op.entity_id, result);
       await markDone([op.op_id]);
       pushed += 1;
       continue;

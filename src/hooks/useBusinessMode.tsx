@@ -149,6 +149,7 @@ interface BusinessModeContextValue {
   getEnvMeta: (modeId: string) => {
     name: string;
     archetype: BuiltInBusinessMode;
+    theme: BuiltInBusinessMode;
     itemLabel: string;
     categoryLabel: string;
     locationLabel: string;
@@ -178,17 +179,9 @@ export function BusinessModeProvider({ children, storeId }: { children: ReactNod
 
   useEffect(() => {
     let cancelled = false;
-    loadedStore.current = null;
-
-    const local = readStoredMode(storeId);
-    if (local) {
-      setModeState(local);
-      loadedStore.current = storeId;
-      return () => { cancelled = true; };
-    }
-
-    setModeState("retail");
     void (async () => {
+      // Prefer locally cached store settings so an offline launch keeps
+      // the saved environment instead of silently reverting to retail.
       try {
         const cached = await readCachedConfig<OtherSettings>(storeId, "other_settings");
         if (cancelled) return;

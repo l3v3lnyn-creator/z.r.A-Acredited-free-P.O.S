@@ -13,9 +13,6 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { handleImageError } from "../lib/images";
 import { emptyTableHint, isOrderReady, orderStatusLabel } from "../lib/service";
-import { getActiveStoreId } from "../lib/activeStore";
-import { readTables, refreshTables } from "../lib/repo/catalog";
-import { readZraPublic } from "../lib/repo/settings";
 import { ReceiptModal, type ReceiptData, type TaxSummaryEntry } from "../components/ReceiptModal";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -119,44 +116,31 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
 
   const loadTables = useCallback(async () => {
     setLoadingTables(true);
-    const storeId = getActiveStoreId();
-    try {
-      // Paint from the local cache first so the floor plan appears instantly,
-      // and stays usable when the machine has no internet.
-      if (storeId) {
-        const cached = await readTables(storeId);
-        if (cached.length > 0) {
-          setTables(locationId && locationId !== "all" ? cached.filter((t) => t.location_id === locationId) : cached);
-        }
-        if (typeof navigator === "undefined" || navigator.onLine !== false) {
-          await refreshTables(storeId);
-          const fresh = await readTables(storeId);
-          setTables(locationId && locationId !== "all" ? fresh.filter((t) => t.location_id === locationId) : fresh);
-        }
-      }
-
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-
-      const { data, error: err } = await supabase
+    let q = supabase.from("restaurant_tables").select("*").eq("is_active", true).order("table_number", { ascending: true });
+    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
+    const { data, error: err } = await q;
+    if (err) { toasts.error(err.message); }
+    else {
+      const tlist = (data as RestaurantTable[]) ?? [];
+      setTables(tlist);
+      const { data: orders } = await supabase
         .from("restaurant_orders")
         .select("id, order_number, table_id, table_number, server_name, total, created_at, status")
         .in("status", ["open", "sent", "preparing", "ready", "served"])
         .order("created_at", { ascending: true });
-      if (err) return;
-      const map: Record<string, { orderNumber: string; total: number; createdAt: string; status: string }> = {};
-      const service: ServiceOrder[] = [];
-      for (const o of (data ?? []) as (ServiceOrder & { table_id: string | null })[]) {
-        if (o.table_id) map[o.table_id] = { orderNumber: o.order_number, total: Number(o.total), createdAt: o.created_at, status: o.status };
-        else if (o.table_number === SERVICE_ORDER_LABEL.takeaway || o.table_number === SERVICE_ORDER_LABEL.delivery) service.push(o);
+      if (orders) {
+        const map: Record<string, { orderNumber: string; total: number; createdAt: string; status: string }> = {};
+        const service: ServiceOrder[] = [];
+        for (const o of orders as (ServiceOrder & { table_id: string | null })[]) {
+          if (o.table_id) map[o.table_id] = { orderNumber: o.order_number, total: Number(o.total), createdAt: o.created_at, status: o.status };
+          else if (o.table_number === SERVICE_ORDER_LABEL.takeaway || o.table_number === SERVICE_ORDER_LABEL.delivery) service.push(o);
+        }
+        setTableOrders(map);
+        setServiceOrders(service);
       }
-      setTableOrders(map);
-      setServiceOrders(service);
-    } catch {
-      // Offline or a dropped connection: keep whatever the cache showed.
-    } finally {
-      setLoadingTables(false);
     }
-  }, [locationId]);
+    setLoadingTables(false);
+  }, [locationId, toasts.error]);
 
   useEffect(() => { loadTables(); }, [loadTables]);
 
@@ -204,7 +188,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     setCart(restoredCart);
     setScreen("order");
     toasts.info("Unsaved order restored");
-    if (restoredOrderId && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+    if (restoredOrderId) {
       supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").eq("id", restoredOrderId).maybeSingle().then(({ data }) => {
         if (!data) return;
         hydrateOrder(data as RestaurantOrder & { restaurant_order_items?: OrderItem[] }, restoredPartySize);
@@ -236,10 +220,6 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
 
   const openTable = async (table: RestaurantTable) => {
     if (table.status === "cleaning") toasts.info(`${SpaceLabel} ${table.table_number} is marked for cleaning`);
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      toasts.info(`Opening a saved ${spaceLabel} order needs a connection. Reconnect to continue.`);
-      return;
-    }
     setActiveTable(table);
     setOrderType("dine_in");
     setCustomerName("");
@@ -265,10 +245,6 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   };
 
   const openServiceOrder = async (orderId: string, type: ServiceOrderType) => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      toasts.info("Opening a saved order needs a connection. Reconnect to continue.");
-      return;
-    }
     const { data: existingOrder, error: orderErr } = await supabase
       .from("restaurant_orders")
       .select("*, restaurant_order_items(*)")
@@ -373,10 +349,6 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
 
   const saveOrder = async (status: "open" | "sent" | "served"): Promise<RestaurantOrder | null> => {
     if (!activeTable && !activeOrder && orderType === "dine_in") return null;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      toasts.info("Orders save to the server — reconnect to send this order.");
-      return null;
-    }
     const orderNumber = activeOrder?.order_number ?? await generateOrderNumber();
     const tableId = activeTable?.id ?? activeOrder?.table_id ?? null;
     // Non-table orders use table_number ("Takeaway" / "Delivery") as their
@@ -449,12 +421,13 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     const taxable = allItems.reduce((s, l) => s + lineTaxable(Number(l.unit_price), l.quantity, l.vat_cat), 0);
     const tax = allItems.reduce((s, l) => s + lineTax(Number(l.unit_price), l.quantity, l.vat_cat), 0);
     const lines: InvoiceLine[] = allItems.map((l) => ({ plu: l.plu, qty: l.quantity, description: l.product_name, lineTotal: Number(l.line_total), discountPercent: 0, recommendedRetail: Number(l.unit_price), newQty: 0 }));
-    const storeId = getActiveStoreId();
-    const zra = storeId ? await readZraPublic(storeId) : null;
-    const zraEnabled = zra?.enabled === true;
-    const tpinVal = zraEnabled ? (zra?.tpin ?? "") : "";
-    const branchId = zraEnabled ? (zra?.branchId ?? "") : "";
-    const sandbox = zraEnabled && zra?.environment === "sandbox";
+    const tpin = (await getTpin()) ?? "";
+    const { data: cfg } = await supabase.from("zra_public_config").select("tpin, branch_id, environment, zra_enabled").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const config = cfg as { tpin?: string; branch_id?: string; environment?: string; zra_enabled?: boolean } | null;
+    const zraEnabled = config?.zra_enabled === true;
+    const tpinVal = zraEnabled ? (tpin || config?.tpin || "") : "";
+    const branchId = zraEnabled ? (config?.branch_id || "") : "";
+    const sandbox = zraEnabled && config?.environment === "sandbox";
     const isMobileMoney = paymentMethod === "mobile_money" && !!mmRef;
     const paymentTypeCode = paymentMethod === "mobile_money" ? "06" : paymentMethod === "card" ? "05" : "01";
     // Do not let the ZRA retry job fiscalise an invoice before the customer
@@ -1089,6 +1062,11 @@ const ITEM_STATUS_BADGE: Record<string, string> = {
   served: "bg-ink-100 text-ink-500",
   cancelled: "bg-error-100 text-error-700",
 };
+
+async function getTpin(): Promise<string | null> {
+  const { data } = await supabase.from("zra_public_config").select("tpin").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data as { tpin?: string } | null)?.tpin ?? null;
+}
 
 type PaymentWaitOutcome = "success" | "failed" | "timeout";
 

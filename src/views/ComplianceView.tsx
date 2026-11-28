@@ -23,9 +23,6 @@ export function ComplianceView({ toasts }: { toasts: Toasts }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // Fiscal compliance data lives on the server; when offline just keep the
-      // current view instead of firing five doomed requests.
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const [invRes, custRes, fisRes, refRes, smRes] = await Promise.all([
         supabase.from("zra_invoices").select("*").in("sale_status", ["failed", "pending", "payment_pending"]).order("created_at", { ascending: false }).limit(200),
         supabase.from("zra_customers").select("*").order("created_at", { ascending: false }).limit(200),

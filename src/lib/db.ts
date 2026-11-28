@@ -217,9 +217,7 @@ export type OutboxEntity =
   | "menu_item"
   | "menu_category"
   | "table"
-  | "cash_tx"
-  | "location"
-  | "setting";
+  | "cash_tx";
 
 export interface OutboxOp {
   op_id: string;
@@ -312,12 +310,6 @@ export class PosDatabase extends Dexie {
       journal_lines: "id, store_id, entry_id, account_id, account_code",
       employees: "id, store_id, employee_no, is_active",
       payroll_runs: "id, store_id, period, status",
-    });
-    // The sync engine repeatedly asks for failed/inflight ops for one store;
-    // without the compound index Dexie falls back to a full scan and warns on
-    // every poll. Indexing [store_id+status] keeps that lookup cheap.
-    this.version(3).stores({
-      outbox: "op_id, store_id, entity, status, next_attempt_at, created_at, [store_id+status]",
     });
   }
 }
