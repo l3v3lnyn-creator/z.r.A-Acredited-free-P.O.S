@@ -55,6 +55,7 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
   // Validate and JSON-sanitise before touching the network. Ops that can never
   // succeed are quarantined so they stop blocking the queue behind them.
   const batch: OutboxOp[] = [];
+  const sanitised: string[] = [];
   let quarantined = 0;
   for (const op of claimed) {
     const verdict = validateOp(op);
@@ -65,9 +66,17 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
       continue;
     }
     if (verdict.changes.length > 0) {
-      console.warn(`[sync] sanitised ${op.entity}/${op.op_id}: ${verdict.changes.join(", ")}`);
+      sanitised.push(`${op.entity}/${op.op_id}: ${verdict.changes.join(", ")}`);
     }
     batch.push(verdict.op);
+  }
+
+  // One summary line per batch instead of one per op: a 50-op batch used to
+  // write 50 warnings when every payload carried the same harmless field.
+  if (sanitised.length > 0) {
+    console.warn(
+      `[sync] sanitised ${sanitised.length} op(s): ${sanitised.slice(0, 3).join(" | ")}${sanitised.length > 3 ? " …" : ""}`,
+    );
   }
 
   if (batch.length === 0) {

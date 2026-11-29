@@ -36,6 +36,8 @@ export function sanitizeForWire(
         changes.push(`${at}: bigint -> string`);
         return String(value);
       case "undefined":
+        // Normal in partial updates: the key is simply not sent.
+        return undefined;
       case "function":
       case "symbol":
         changes.push(`${at}: ${typeof value} removed`);
