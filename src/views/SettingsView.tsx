@@ -16,6 +16,7 @@ import {
   withoutTimestamps,
   type ConfigTable,
 } from "../lib/repo/config";
+import { buildDiagnosticsReport } from "../lib/diagnostics";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -48,6 +49,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [savingCompany, setSavingCompany] = useState(false);
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingOther, setSavingOther] = useState(false);
+  const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
 
   // Restaurant-specific state
   const [tableGroups, setTableGroups] = useState<{ id: string; name: string; active: boolean }[]>([]);
@@ -357,6 +359,32 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     setOther(saved as unknown as OtherSettings);
     setSavingOther(false);
     toasts.success("Settings saved");
+  };
+
+  const exportDiagnostics = async () => {
+    setExportingDiagnostics(true);
+    try {
+      const report = await buildDiagnosticsReport();
+      if (window.pos?.exportDiagnostics) {
+        const result = await window.pos.exportDiagnostics(report);
+        if (result.ok) toasts.success(result.path ? `Diagnostics saved to ${result.path}` : "Diagnostics exported");
+        else toasts.error(result.message ?? "Could not export diagnostics");
+        return;
+      }
+      // Browser build: download the report as a JSON file instead.
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lusaka-pos-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toasts.success("Diagnostics downloaded");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not export diagnostics");
+    } finally {
+      setExportingDiagnostics(false);
+    }
   };
 
   // Restaurant-specific save/load functions
@@ -963,6 +991,20 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               } />
             )}
             {other && <div className="mt-4 flex justify-end"><button className="btn-primary" onClick={saveOther} disabled={savingOther}>{savingOther ? <Spinner size={16} /> : null}Save settings</button></div>}
+
+            <div className="mt-5 rounded-xl border border-ink-200 bg-ink-50/60 p-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-ink-800">Diagnostics</p>
+                  <p className="text-xs text-ink-500">
+                    Bundles the app version, local data counts, the sync queue and the recent log into one file you can send to support.
+                  </p>
+                </div>
+                <button className="btn-outline shrink-0" onClick={exportDiagnostics} disabled={exportingDiagnostics}>
+                  {exportingDiagnostics ? <Spinner size={16} /> : null}Export diagnostics
+                </button>
+              </div>
+            </div>
           </SectionCard>
 
           {/* ZRA */}

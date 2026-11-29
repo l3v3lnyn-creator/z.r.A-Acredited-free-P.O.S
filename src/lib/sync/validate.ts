@@ -1,12 +1,14 @@
 import { z } from "zod";
-import { OUTBOX_ENTITIES, type OutboxOp } from "../db";
+import type { OutboxOp } from "../db";
+import { OUTBOX_ENTITIES } from "./entities";
+import { sanitizeForWire } from "./wire";
 
 /**
  * Last line of defence between the local database and the wire.
  *
  * Two failure modes used to be silent:
  *  - `JSON.stringify` throws on BigInt and on circular structures, which made a
- *    single bad payload abort a whole push batch ("Failed to fetch" in the UI).
+ *    single bad payload abort a whole push batch.
  *  - A `setting` op with an unknown `table` is rejected by the server forever,
  *    so the op retried on every sync and never drained.
  *
@@ -38,89 +40,6 @@ const settingPayload = z.object({
   table: z.enum(CONFIG_TABLES),
   data: z.record(z.string(), z.unknown()),
 });
-
-export interface SanitizeReport {
-  value: unknown;
-  /** Human-readable notes about anything that had to be rewritten. */
-  changes: string[];
-}
-
-/**
- * Returns a JSON-safe copy of `input`: drops functions/symbols/undefined keys,
- * turns non-finite numbers and circular references into null, and converts
- * BigInt to a string. Never throws.
- */
-export function sanitizeForWire(
-  input: unknown,
-  path = "$",
-  seen = new WeakSet<object>(),
-): SanitizeReport {
-  const changes: string[] = [];
-
-  const walk = (value: unknown, at: string): unknown => {
-    if (value === null) return null;
-
-    switch (typeof value) {
-      case "string":
-      case "boolean":
-        return value;
-      case "number":
-        if (!Number.isFinite(value)) {
-          changes.push(`${at}: non-finite number -> null`);
-          return null;
-        }
-        return value;
-      case "bigint":
-        changes.push(`${at}: bigint -> string`);
-        return String(value);
-      case "undefined":
-      case "function":
-      case "symbol":
-        changes.push(`${at}: ${typeof value} removed`);
-        return undefined;
-      default:
-        break;
-    }
-
-    if (value instanceof Date) return value.toISOString();
-
-    if (Array.isArray(value)) {
-      if (seen.has(value)) {
-        changes.push(`${at}: circular reference -> null`);
-        return null;
-      }
-      seen.add(value);
-      const out = value.map((item, index) => {
-        const next = walk(item, `${at}[${index}]`);
-        return next === undefined ? null : next;
-      });
-      seen.delete(value);
-      return out;
-    }
-
-    if (typeof value === "object") {
-      const source = value as Record<string, unknown>;
-      if (seen.has(source)) {
-        changes.push(`${at}: circular reference -> null`);
-        return null;
-      }
-      seen.add(source);
-      const out: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(source)) {
-        const next = walk(item, `${at}.${key}`);
-        if (next !== undefined) out[key] = next;
-      }
-      seen.delete(source);
-      return out;
-    }
-
-    // Anything left (e.g. a boxed primitive) has no JSON representation.
-    changes.push(`${at}: unsupported value -> null`);
-    return null;
-  };
-
-  return { value: walk(input, path), changes };
-}
 
 export type OpValidation =
   | { ok: true; op: OutboxOp; changes: string[] }

@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import type { OutboxEntity } from "./sync/entities";
 import type {
   ZraProduct,
   InventoryLocation,
@@ -208,22 +209,7 @@ export interface LocalPayrollRun {
   updated_at: string;
 }
 
-/** Runtime list of sync entities; the type below is derived from it. */
-export const OUTBOX_ENTITIES = [
-  "invoice",
-  "payment",
-  "stock_movement",
-  "customer",
-  "product",
-  "menu_item",
-  "menu_category",
-  "table",
-  "cash_tx",
-  "setting",
-  "location",
-] as const;
-
-export type OutboxEntity = (typeof OUTBOX_ENTITIES)[number];
+export { OUTBOX_ENTITIES, type OutboxEntity } from "./sync/entities";
 
 export interface OutboxOp {
   op_id: string;

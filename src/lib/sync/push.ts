@@ -1,6 +1,14 @@
-import { db, newId } from "../db";
+import { db, newId, type OutboxOp } from "../db";
 import { supabase } from "../supabase";
-import { claimBatch, markConflict, markDone, markFailed, markInflight } from "./queue";
+import {
+  claimBatch,
+  markConflict,
+  markDone,
+  markFailed,
+  markInflight,
+  markQuarantined,
+} from "./queue";
+import { validateOp } from "./validate";
 
 export interface PushResult {
   pushed: number;
@@ -41,8 +49,35 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
     return { pushed: 0, failed: 0, offline: true };
   }
 
-  const batch = await claimBatch(storeId, limit);
-  if (batch.length === 0) return { pushed: 0, failed: 0, offline: false };
+  const claimed = await claimBatch(storeId, limit);
+  if (claimed.length === 0) return { pushed: 0, failed: 0, offline: false };
+
+  // Validate and JSON-sanitise before touching the network. Ops that can never
+  // succeed are quarantined so they stop blocking the queue behind them.
+  const batch: OutboxOp[] = [];
+  let quarantined = 0;
+  for (const op of claimed) {
+    const verdict = validateOp(op);
+    if (!verdict.ok) {
+      console.warn(`[sync] quarantined ${op.entity}/${op.op_id}: ${verdict.reason}`);
+      await markQuarantined(op.op_id, verdict.reason);
+      quarantined += 1;
+      continue;
+    }
+    if (verdict.changes.length > 0) {
+      console.warn(`[sync] sanitised ${op.entity}/${op.op_id}: ${verdict.changes.join(", ")}`);
+    }
+    batch.push(verdict.op);
+  }
+
+  if (batch.length === 0) {
+    return {
+      pushed: 0,
+      failed: quarantined,
+      offline: false,
+      error: quarantined ? "Some queued changes have invalid data and were skipped" : undefined,
+    };
+  }
 
   await markInflight(batch);
 
@@ -129,7 +164,7 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
     }
   }
 
-  return { pushed, failed, offline: false };
+  return { pushed, failed: failed + quarantined, offline: false };
 }
 
 export async function problemCount(storeId: string): Promise<{ failed: number; conflicts: number }> {

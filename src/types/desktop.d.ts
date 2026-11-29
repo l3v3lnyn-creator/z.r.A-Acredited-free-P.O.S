@@ -14,6 +14,9 @@ declare global {
           pageSize?: string | { width: number; height: number };
         },
       ): Promise<{ ok: boolean; message?: string }>;
+      exportDiagnostics(
+        report: Record<string, unknown>,
+      ): Promise<{ ok: boolean; path?: string; message?: string }>;
     };
   }
 }

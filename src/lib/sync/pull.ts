@@ -1,5 +1,6 @@
 import { db, type LocalInvoice } from "../db";
 import { supabase } from "../supabase";
+import { sanitizeForWire } from "./wire";
 
 type Row = Record<string, unknown> & {
   id: string;
@@ -69,7 +70,20 @@ async function upsertInvoices(rows: Row[]): Promise<number> {
 }
 
 async function applyPage(key: string, page: TablePage): Promise<number> {
-  const rows = page.rows ?? [];
+  const received = page.rows ?? [];
+  if (received.length === 0) return 0;
+
+  // Server rows are written straight into Dexie, so make them JSON-safe and
+  // require a primary key: one row without `id` would abort the whole pull.
+  const rows: Row[] = [];
+  for (const raw of received) {
+    const row = sanitizeForWire(raw).value as Row | null;
+    if (!row || typeof row.id !== "string" || row.id.length === 0) {
+      console.warn(`[sync] skipped ${key} row without a usable id`);
+      continue;
+    }
+    rows.push(row);
+  }
   if (rows.length === 0) return 0;
 
   const storeId = String(rows[0].store_id ?? "");

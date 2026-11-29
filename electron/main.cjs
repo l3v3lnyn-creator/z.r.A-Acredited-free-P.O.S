@@ -14,6 +14,7 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const log = require("electron-log/main");
 
 const APP_SCHEME = "app";
 const APP_HOST = "pos";
@@ -24,6 +25,25 @@ const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "http://localhost:5173
 const isDev = !app.isPackaged;
 
 let mainWindow = null;
+
+// ---------------------------------------------------------------------------
+// Logging
+// ---------------------------------------------------------------------------
+
+// Rotating file log in userData/logs, plus crash capture. A shop reporting
+// "printing stopped working" can now hand over a real log instead of nothing.
+log.transports.file.level = "info";
+log.transports.file.maxSize = 5 * 1024 * 1024;
+log.transports.console.level = isDev ? "debug" : "warn";
+log.errorHandler.startCatching({ showDialog: false });
+
+function safeJson(value) {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
 
 // The renderer must be treated as a secure, standard origin so that
 // localStorage, Web Bluetooth, WebUSB and the Supabase client all behave the
@@ -221,6 +241,17 @@ function createWindow() {
   attachBluetoothPicker(mainWindow);
   hardenNavigation(mainWindow);
 
+  // Surface renderer failures in the same log as main-process events.
+  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    if (level >= 2) log.warn(`[renderer] ${message} (${sourceId}:${line})`);
+  });
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    log.error("renderer process gone", details);
+  });
+  mainWindow.webContents.on("did-fail-load", (_event, code, description, url) => {
+    log.error(`did-fail-load ${code} ${description} ${url}`);
+  });
+
   mainWindow.once("ready-to-show", () => {
     if (saved.maximized) mainWindow.maximize();
     mainWindow.show();
@@ -247,6 +278,51 @@ function createWindow() {
 
 function registerIpc() {
   ipcMain.handle("pos:get-version", () => app.getVersion());
+
+  // Writes a single text bundle (app info + renderer report + log tail) to
+  // Downloads and reveals it in Explorer so it can be sent to support.
+  ipcMain.handle("pos:export-diagnostics", async (_event, report) => {
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const dir = app.getPath("downloads") || app.getPath("userData");
+      const file = path.join(dir, `lusaka-pos-diagnostics-${stamp}.txt`);
+      const logPath = log.transports.file.getFile().path;
+
+      let logText = "";
+      try {
+        logText = fs.readFileSync(logPath, "utf8");
+      } catch {
+        logText = "(no log file yet)";
+      }
+
+      const rendererReport = safeJson(report).slice(0, 200_000);
+      const contents = [
+        "Lusaka POS diagnostics",
+        `generated: ${new Date().toISOString()}`,
+        `app version: ${app.getVersion()}`,
+        `electron: ${process.versions.electron}  chrome: ${process.versions.chrome}  node: ${process.versions.node}`,
+        `platform: ${process.platform} ${process.arch}`,
+        `packaged: ${app.isPackaged}`,
+        `userData: ${app.getPath("userData")}`,
+        `log file: ${logPath}`,
+        "",
+        "--- renderer report ---",
+        rendererReport,
+        "",
+        "--- log (last 200 KB) ---",
+        logText.slice(-200 * 1024),
+        "",
+      ].join("\n");
+
+      fs.writeFileSync(file, contents, "utf8");
+      log.info(`diagnostics exported: ${file}`);
+      shell.showItemInFolder(file);
+      return { ok: true, path: file };
+    } catch (err) {
+      log.error("diagnostics export failed", err);
+      return { ok: false, message: String(err) };
+    }
+  });
 
   // Print arbitrary receipt HTML. When `silent` is true the job goes straight
   // to `deviceName` without a dialog; otherwise the system print dialog opens.
@@ -276,6 +352,11 @@ function registerIpc() {
             pageSize: options.pageSize || "A4",
           },
           (success, failureReason) => {
+            if (success) {
+              log.info(`printed ${options.pageSize || "A4"} job to ${options.deviceName || "default printer"}`);
+            } else {
+              log.warn(`print failed: ${failureReason || "unknown reason"}`);
+            }
             resolve({
               ok: success,
               message: success ? "Sent to printer" : failureReason || "Print failed",
@@ -307,6 +388,13 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    log.info(`Lusaka POS ${app.getVersion()} starting`, {
+      electron: process.versions.electron,
+      platform: `${process.platform} ${process.arch}`,
+      packaged: app.isPackaged,
+      userData: app.getPath("userData"),
+    });
+
     registerAppProtocol();
     setupPermissions();
     registerIpc();

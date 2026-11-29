@@ -1,0 +1,19 @@
+/**
+ * The entities the sync engine can queue. Kept in its own module so both the
+ * database schema and the validators can use it without importing Dexie.
+ */
+export const OUTBOX_ENTITIES = [
+  "invoice",
+  "payment",
+  "stock_movement",
+  "customer",
+  "product",
+  "menu_item",
+  "menu_category",
+  "table",
+  "cash_tx",
+  "setting",
+  "location",
+] as const;
+
+export type OutboxEntity = (typeof OUTBOX_ENTITIES)[number];
