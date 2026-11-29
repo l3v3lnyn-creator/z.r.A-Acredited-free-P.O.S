@@ -135,6 +135,23 @@ export interface PrinterSettings {
   show_change: boolean; show_receipt_number: boolean; show_datetime: boolean;
   bluetooth_device_id: string | null; bluetooth_device_name: string | null;
   last_tested_at: string | null; last_test_result: string | null;
+  // WnO POS printer settings
+  header_text: string; beep_on_print: boolean; open_drawer: boolean; cut_paper: boolean;
+  kitchen_printer_name: string; kitchen_auto_print: boolean;
+  // WnO POS advanced settings
+  comm_initial: string; comm_title_size: string; comm_cut: string; comm_drawer: string; comm_beep: string;
+  print_num: number; display_table_name: boolean; display_staff_name: boolean; display_order_number: boolean;
+  display_invoice_number: boolean; display_order_time: boolean; display_tax_number: boolean;
+  enable: boolean; enable_tip_guide: boolean; display_barcode: boolean; show_cancel_item: boolean;
+  enable_beep: boolean; enable_drawer: boolean; is_raster_image: boolean; label_format: number;
+  print_separate: boolean; display_guest_number: boolean; display_both_names: boolean;
+  display_category_name: boolean; display_customer_info: boolean; display_item_zero_price: boolean;
+  logo_name: string; header: string; footer: string; font_size_wn: number;
+  margin_top: number; margin_bottom: number; margin_left: number; margin_right: number;
+  printer_type: number; lang: string; pos_device_id: string; bottom_image_name: string;
+  // Hosting/Network
+  hosting_ip: string; service_name: string; bt_name: string; usb_name: string; model: string;
+  conn_type: number; print_type: number; paper_height: number;
   created_at: string; updated_at: string;
 }
 

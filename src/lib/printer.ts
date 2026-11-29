@@ -90,6 +90,23 @@ export function defaultPrinterSettings(): PrinterSettings {
     bluetooth_device_name: null,
     last_tested_at: null,
     last_test_result: null,
+    // WnO POS printer settings
+    header_text: "", beep_on_print: false, open_drawer: false, cut_paper: true,
+    kitchen_printer_name: "", kitchen_auto_print: false,
+    // WnO POS advanced settings
+    comm_initial: "1b,40", comm_title_size: "", comm_cut: "1d,56,00", comm_drawer: "1b,70,00,19,fa", comm_beep: "1b,42,03,03",
+    print_num: 1, display_table_name: false, display_staff_name: true, display_order_number: true,
+    display_invoice_number: true, display_order_time: true, display_tax_number: false,
+    enable: false, enable_tip_guide: false, display_barcode: false, show_cancel_item: false,
+    enable_beep: false, enable_drawer: true, is_raster_image: false, label_format: 0,
+    print_separate: false, display_guest_number: true, display_both_names: true,
+    display_category_name: false, display_customer_info: true, display_item_zero_price: false,
+    logo_name: "", header: "", footer: "", font_size_wn: 23,
+    margin_top: 0, margin_bottom: 0, margin_left: 0, margin_right: 0,
+    printer_type: 31, lang: "0", pos_device_id: "", bottom_image_name: "",
+    // Hosting/Network
+    hosting_ip: "", service_name: "", bt_name: "", usb_name: "", model: "",
+    conn_type: 0, print_type: 1, paper_height: 0,
     created_at: "",
     updated_at: "",
   };
