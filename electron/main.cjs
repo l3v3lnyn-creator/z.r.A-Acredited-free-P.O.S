@@ -12,7 +12,10 @@ const {
   shell,
 } = require("electron");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const nodeNet = require("node:net");
+const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const log = require("electron-log/main");
 
@@ -273,11 +276,318 @@ function createWindow() {
 }
 
 // ---------------------------------------------------------------------------
+// Raw ESC/POS transport (port of the WnO POS driver layer)
+// ---------------------------------------------------------------------------
+//
+// Thermal receipt printers speak ESC/POS over a raw TCP socket (usually port
+// 9100) or through the Windows spooler with the RAW datatype. Browsers cannot
+// open raw sockets, so these handlers live in the main process. This is what
+// makes LAN/USB ESC/POS printing actually work on the desktop app instead of
+// only opening the system print dialog.
+
+const RAW_CONNECT_TIMEOUT_MS = 8000;
+const RAW_WRITE_TIMEOUT_MS = 15000;
+
+function sendRawToNetwork({ host, port, data }) {
+  return new Promise((resolve) => {
+    const targetHost = String(host || "").trim();
+    const targetPort = Number(port) || 9100;
+    if (!targetHost) {
+      resolve({ ok: false, message: "Enter the printer IP address first" });
+      return;
+    }
+    if (!Buffer.isBuffer(data) || data.length === 0) {
+      resolve({ ok: false, message: "Nothing to print" });
+      return;
+    }
+
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(connectTimer);
+      clearTimeout(writeTimer);
+      try {
+        socket.destroy();
+      } catch {
+        // Already closed.
+      }
+      resolve(result);
+    };
+
+    const socket = nodeNet.connect({ host: targetHost, port: targetPort });
+    const connectTimer = setTimeout(
+      () => finish({ ok: false, message: `Timed out connecting to ${targetHost}:${targetPort}` }),
+      RAW_CONNECT_TIMEOUT_MS,
+    );
+    let writeTimer = null;
+
+    socket.once("connect", () => {
+      clearTimeout(connectTimer);
+      writeTimer = setTimeout(
+        () => finish({ ok: false, message: "The printer accepted the connection but did not finish the job" }),
+        RAW_WRITE_TIMEOUT_MS,
+      );
+      socket.write(data, (err) => {
+        if (err) {
+          finish({ ok: false, message: err.message });
+          return;
+        }
+        socket.end();
+      });
+    });
+
+    socket.once("error", (err) => {
+      finish({
+        ok: false,
+        message: `Could not reach ${targetHost}:${targetPort}`,
+        detail: err && err.message ? err.message : String(err),
+      });
+    });
+
+    socket.once("close", () => {
+      finish({ ok: true, message: `Sent ${data.length} bytes to ${targetHost}:${targetPort}` });
+    });
+  });
+}
+
+const RAW_PRINT_PS = String.raw`
+param(
+  [Parameter(Mandatory = $true)][string]$PrinterName,
+  [Parameter(Mandatory = $true)][string]$FilePath
+)
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class LusakaRawPrinter {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public class DOCINFOA {
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+  }
+  [DllImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool OpenPrinter(string src, out IntPtr hPrinter, IntPtr pd);
+  [DllImport("winspool.drv", EntryPoint = "ClosePrinter", SetLastError = true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+  [DllImport("winspool.drv", EntryPoint = "EndDocPrinter", SetLastError = true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", EntryPoint = "StartPagePrinter", SetLastError = true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", EntryPoint = "EndPagePrinter", SetLastError = true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", EntryPoint = "WritePrinter", SetLastError = true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
+
+  public static bool SendBytes(string printer, byte[] bytes) {
+    IntPtr hPrinter;
+    if (!OpenPrinter(printer, out hPrinter, IntPtr.Zero)) return false;
+    try {
+      DOCINFOA di = new DOCINFOA();
+      di.pDocName = "Lusaka POS Receipt";
+      di.pDataType = "RAW";
+      if (!StartDocPrinter(hPrinter, 1, di)) return false;
+      try {
+        if (!StartPagePrinter(hPrinter)) return false;
+        IntPtr p = Marshal.AllocCoTaskMem(bytes.Length);
+        try {
+          Marshal.Copy(bytes, 0, p, bytes.Length);
+          int written;
+          return WritePrinter(hPrinter, p, bytes.Length, out written) && written == bytes.Length;
+        } finally {
+          Marshal.FreeCoTaskMem(p);
+        }
+      } finally {
+        EndPagePrinter(hPrinter);
+        EndDocPrinter(hPrinter);
+      }
+    } finally {
+      ClosePrinter(hPrinter);
+    }
+  }
+}
+"@
+$bytes = [System.IO.File]::ReadAllBytes($FilePath)
+if ([LusakaRawPrinter]::SendBytes($PrinterName, $bytes)) {
+  Write-Output "OK"
+} else {
+  Write-Error "The Windows spooler rejected the raw job for '$PrinterName'."
+  exit 1
+}
+`;
+
+function sendRawToWindowsPrinter({ printerName, data }) {
+  return new Promise((resolve) => {
+    const name = String(printerName || "").trim();
+    if (!name) {
+      resolve({ ok: false, message: "Choose an installed Windows printer first" });
+      return;
+    }
+    if (!Buffer.isBuffer(data) || data.length === 0) {
+      resolve({ ok: false, message: "Nothing to print" });
+      return;
+    }
+
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const dataFile = path.join(os.tmpdir(), `lusaka-pos-${stamp}.bin`);
+    const scriptFile = path.join(os.tmpdir(), `lusaka-pos-${stamp}.ps1`);
+
+    try {
+      fs.writeFileSync(dataFile, data);
+      fs.writeFileSync(scriptFile, RAW_PRINT_PS, "utf8");
+    } catch (err) {
+      resolve({ ok: false, message: "Could not prepare the print job", detail: String(err) });
+      return;
+    }
+
+    const cleanup = () => {
+      for (const file of [dataFile, scriptFile]) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // Best effort.
+        }
+      }
+    };
+
+    const ps = spawn(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        scriptFile,
+        "-PrinterName",
+        name,
+        "-FilePath",
+        dataFile,
+      ],
+      { windowsHide: true },
+    );
+
+    let stdout = "";
+    let stderr = "";
+    ps.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    ps.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    ps.on("error", (err) => {
+      cleanup();
+      resolve({ ok: false, message: "Could not start the Windows print helper", detail: String(err) });
+    });
+    ps.on("close", (code) => {
+      cleanup();
+      if (code === 0 && stdout.includes("OK")) {
+        resolve({ ok: true, message: `Sent ${data.length} bytes to "${name}"` });
+      } else {
+        resolve({
+          ok: false,
+          message: `Windows could not print to "${name}"`,
+          detail: (stderr || stdout).trim().slice(0, 600) || `Helper exited with code ${code}`,
+        });
+      }
+    });
+  });
+}
+
+async function sendRawJob(payload) {
+  const transport = payload && payload.transport;
+  const raw = payload && typeof payload.data === "string" ? Buffer.from(payload.data, "base64") : null;
+  if (!raw) return { ok: false, message: "Nothing to print" };
+
+  if (transport === "network") {
+    return sendRawToNetwork({ host: payload.host, port: payload.port, data: raw });
+  }
+  if (transport === "usb") {
+    return sendRawToWindowsPrinter({ printerName: payload.printerName, data: raw });
+  }
+  return { ok: false, message: `Unsupported raw transport: ${transport}` };
+}
+
+// ---------------------------------------------------------------------------
 // IPC
 // ---------------------------------------------------------------------------
 
 function registerIpc() {
   ipcMain.handle("pos:get-version", () => app.getVersion());
+
+  ipcMain.handle("pos:print-raw", async (_event, payload) => {
+    try {
+      const result = await sendRawJob(payload || {});
+      if (result.ok) {
+        log.info(`raw print ok: ${result.message}`);
+      } else {
+        log.warn(`raw print failed: ${result.message}${result.detail ? ` (${result.detail})` : ""}`);
+      }
+      return result;
+    } catch (err) {
+      log.error("raw print threw", err);
+      return { ok: false, message: "Raw printing failed", detail: String(err) };
+    }
+  });
+
+  // TCP reachability check for LAN printers. Unlike an HTTP probe this speaks
+  // to the actual raw printing port the job will use.
+  ipcMain.handle("pos:test-raw", async (_event, payload = {}) => {
+    const host = String(payload.host || "").trim();
+    const port = Number(payload.port) || 9100;
+    if (!host) return { ok: false, message: "Enter the printer IP address first" };
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const socket = nodeNet.connect({ host, port });
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        resolve({ ok: false, message: `Timed out connecting to ${host}:${port}` });
+      }, RAW_CONNECT_TIMEOUT_MS);
+
+      socket.once("connect", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        socket.destroy();
+        resolve({ ok: true, message: `Network printer reachable at ${host}:${port}` });
+      });
+      socket.once("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        socket.destroy();
+        resolve({
+          ok: false,
+          message: `Could not reach ${host}:${port}`,
+          detail: err && err.message ? err.message : String(err),
+        });
+      });
+    });
+  });
+
+  ipcMain.handle("pos:list-printers", async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+      if (!win) return [];
+      const printers = await win.webContents.getPrintersAsync();
+      return printers.map((p) => ({
+        name: p.name,
+        displayName: p.displayName || p.name,
+        description: p.description || "",
+        isDefault: Boolean(p.isDefault),
+        status: p.status,
+      }));
+    } catch (err) {
+      log.warn("could not list printers", err);
+      return [];
+    }
+  });
 
   // Writes a single text bundle (app info + renderer report + log tail) to
   // Downloads and reveals it in Explorer so it can be sent to support.

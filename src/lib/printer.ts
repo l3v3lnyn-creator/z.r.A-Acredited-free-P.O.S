@@ -949,15 +949,17 @@ export function buildReceiptHTML(
     @media print { html, body { width: ${width}mm; } body { padding: 3mm ${4 + margin}mm; } }
   </style></head><body>
     <div class="header">
+      ${printer.header?.trim() ? printer.header.trim().split("\n").map((line) => `<div class="sm">${escapeHtml(line)}</div>`).join("") : ""}
+      ${printer.header_text?.trim() ? `<div class="sm">${escapeHtml(printer.header_text.trim())}</div>` : ""}
       ${printer.show_company_name ? `<div class="bold lg">${escapeHtml(brand)}</div>` : ""}
       ${printer.show_company_address ? `<div class="sm">${escapeHtml(data.companyAddress || "Lusaka, Zambia")}</div>` : ""}
       ${printer.show_company_phone && data.companyPhone ? `<div class="sm">Tel: ${escapeHtml(data.companyPhone)}</div>` : ""}
-      ${printer.show_company_tin ? `<div class="sm">TPIN: ${escapeHtml(data.tpin || "—")}</div>` : ""}
+      ${printer.show_company_tin || printer.display_tax_number ? `<div class="sm">TPIN: ${escapeHtml(data.tpin || "—")}</div>` : ""}
     </div>
     <div class="dashed"></div>
-    ${printer.show_receipt_number ? `<div class="row"><span>Receipt #:</span><span>${escapeHtml(data.localReceiptNo || (data.rcptNo != null ? String(data.rcptNo) : "Pending"))}</span></div>` : ""}
-    ${printer.show_datetime ? `<div class="row"><span>Date:</span><span>${formatDate(data.createdAt)}</span></div>` : ""}
-    ${printer.show_cashier_name ? `<div class="row"><span>Cashier:</span><span>${escapeHtml(cashier)}</span></div>` : ""}
+    ${printer.show_receipt_number || printer.display_invoice_number ? `<div class="row"><span>Receipt #:</span><span>${escapeHtml(data.localReceiptNo || (data.rcptNo != null ? String(data.rcptNo) : "Pending"))}</span></div>` : ""}
+    ${printer.show_datetime || printer.display_order_time ? `<div class="row"><span>Date:</span><span>${formatDate(data.createdAt)}</span></div>` : ""}
+    ${printer.show_cashier_name || printer.display_staff_name ? `<div class="row"><span>Cashier:</span><span>${escapeHtml(cashier)}</span></div>` : ""}
     ${customerBlock}
     <div class="dashed"></div>
     <table><thead><tr class="bold"><td>Item</td><td class="qty">Qty</td><td class="amt">Amount</td></tr></thead><tbody>${itemRows}</tbody></table>
@@ -974,6 +976,7 @@ export function buildReceiptHTML(
     ${fiscalBlock}
     <div class="dashed"></div>
     <div class="center sm">${escapeHtml(footer)}</div>
+    ${printer.footer?.trim() ? printer.footer.trim().split("\n").map((line) => `<div class="center sm">${escapeHtml(line)}</div>`).join("") : ""}
   </body></html>`;
 }
 
@@ -1342,20 +1345,21 @@ function buildTestReceiptEscPos(printer: PrinterSettings): Uint8Array {
           ? "Bluetooth"
           : "None";
 
-  builder.push([0x1b, 0x40]);
+  builder.push(escPosCommand(printer.comm_initial, DEFAULT_COMMANDS.init));
   builder.push([0x1b, 0x74, 0x00]);
+  if (printer.enable_beep || printer.beep_on_print) builder.beep();
   builder.align("center");
   builder.bold(true);
-  builder.doubleHeight(true);
+  builder.size((printer.font_size_wn || 23) + 8);
   builder.line("PRINTER TEST");
-  builder.doubleHeight(false);
+  builder.size(printer.font_size_wn || 23);
   builder.bold(false);
   builder.line(now.toLocaleString("en-GB"));
   builder.align("left");
   builder.line("-".repeat(width));
   builder.row("Connection:", connLabel);
   builder.row("Paper width:", `${paperMillimetres(printer)}mm`);
-  builder.row("Font size:", printer.font_size);
+  builder.row("Font size:", `${printer.font_size} (${printer.font_size_wn || 23}px)`);
   builder.row("Copies:", String(printer.copies));
   builder.line("-".repeat(width));
   builder.align("center");
@@ -1430,6 +1434,13 @@ export async function printReceipt(
     });
   }
 
+  if (!options.forceBrowser && (printer.connection_type === "usb" || printer.connection_type === "network")) {
+    const qrRaster = options.qrDataUrl ? await qrDataUrlToRaster(options.qrDataUrl, printer) : null;
+    const bytes = buildReceiptEscPos(data, printer, qrRaster);
+    const raw = await printViaDesktopRaw(printer, "receipt", bytes);
+    if (raw) return raw;
+  }
+
   return printViaBrowser(buildReceiptHTML(data, printer, options.qrDataUrl));
 }
 
@@ -1442,7 +1453,115 @@ export async function printTestReceipt(printer: PrinterSettings): Promise<Connec
     return { ok: false, message: "Select a printer connection type first." };
   }
 
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(printer, "test receipt", buildTestReceiptEscPos(printer));
+    if (raw) return raw;
+  }
+
   return printViaBrowser(buildTestReceiptHTML(printer));
+}
+
+// ---------------------------------------------------------------------------
+// Kitchen tickets (WnO printType 2)
+// ---------------------------------------------------------------------------
+
+export interface KitchenTicketData {
+  orderNumber: string;
+  tableLabel?: string | null;
+  serverName?: string | null;
+  station?: string | null;
+  createdAt: string;
+  items: { qty: number; description: string; notes?: string | null }[];
+}
+
+function buildKitchenTicketEscPos(data: KitchenTicketData, printer: PrinterSettings): Uint8Array {
+  const builder = createEscPosBuilder(printer);
+  const width = charactersPerLine(printer);
+
+  builder.push(escPosCommand(printer.comm_initial, DEFAULT_COMMANDS.init));
+  builder.push([0x1b, 0x74, 0x00]);
+  if (printer.enable_beep || printer.beep_on_print) builder.beep();
+  builder.align("center");
+  builder.bold(true);
+  builder.size((printer.font_size_wn || 23) + 10);
+  builder.line(data.station ? `${data.station.toUpperCase()} TICKET` : "KITCHEN TICKET");
+  builder.size(printer.font_size_wn || 23);
+  builder.bold(false);
+  builder.align("left");
+  builder.divider();
+  if (printer.display_order_number) builder.row("Order:", data.orderNumber);
+  if (printer.display_table_name && data.tableLabel) builder.row("Table:", data.tableLabel);
+  if (printer.display_staff_name && data.serverName) builder.row("Server:", data.serverName);
+  if (printer.display_order_time) builder.row("Time:", formatDate(data.createdAt));
+  builder.divider();
+  for (const item of data.items) {
+    const label = `${item.qty} x ${item.description}`;
+    for (const line of wrapText(label, width)) builder.line(line);
+    if (item.notes?.trim()) {
+      for (const noteLine of wrapText(`   > ${item.notes.trim()}`, width)) builder.line(noteLine);
+    }
+  }
+  builder.divider();
+  builder.feed(2);
+  if (printer.cut_paper !== false) builder.cut();
+  return concatBytes(builder.chunks);
+}
+
+function buildKitchenTicketHTML(data: KitchenTicketData, printer: PrinterSettings): string {
+  const width = paperMillimetres(printer);
+  const items = data.items
+    .map(
+      (item) =>
+        `<div class="item"><div class="bold">${item.qty} × ${escapeHtml(item.description)}</div>${
+          item.notes?.trim() ? `<div class="note">&gt; ${escapeHtml(item.notes.trim())}</div>` : ""
+        }</div>`,
+    )
+    .join("");
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Kitchen ticket ${escapeHtml(data.orderNumber)}</title>
+  <style>
+    @page { size: ${width}mm auto; margin: 0; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { width: ${width}mm; padding: 3mm 4mm; font-family: 'Courier New', monospace; font-size: 13px; color: #000; }
+    .center { text-align: center; } .bold { font-weight: 700; } .lg { font-size: 1.5em; }
+    .row { display: flex; justify-content: space-between; gap: 8px; }
+    .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+    .item { margin: 4px 0; }
+    .note { padding-left: 12px; font-style: italic; }
+  </style></head><body>
+    <div class="center bold lg">${escapeHtml(data.station ? `${data.station.toUpperCase()} TICKET` : "KITCHEN TICKET")}</div>
+    <div class="dashed"></div>
+    ${printer.display_order_number ? `<div class="row"><span>Order:</span><span>${escapeHtml(data.orderNumber)}</span></div>` : ""}
+    ${printer.display_table_name && data.tableLabel ? `<div class="row"><span>Table:</span><span>${escapeHtml(data.tableLabel)}</span></div>` : ""}
+    ${printer.display_staff_name && data.serverName ? `<div class="row"><span>Server:</span><span>${escapeHtml(data.serverName)}</span></div>` : ""}
+    ${printer.display_order_time ? `<div class="row"><span>Time:</span><span>${escapeHtml(formatDate(data.createdAt))}</span></div>` : ""}
+    <div class="dashed"></div>
+    ${items}
+    <div class="dashed"></div>
+  </body></html>`;
+}
+
+export async function printKitchenTicket(
+  data: KitchenTicketData,
+  printerInput: PrinterSettings | null | undefined,
+): Promise<ConnectionTestResult> {
+  const printer = resolvedPrinter(printerInput);
+  const queueName = printer.kitchen_printer_name?.trim() || printer.printer_name.trim();
+  const kitchenPrinter: PrinterSettings = {
+    ...printer,
+    printer_name: queueName,
+  };
+
+  if (printer.connection_type === "bluetooth") {
+    return printViaBluetooth(kitchenPrinter, "kitchen ticket", () => buildKitchenTicketEscPos(data, printer));
+  }
+
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(kitchenPrinter, "kitchen ticket", buildKitchenTicketEscPos(data, printer));
+    if (raw) return raw;
+  }
+
+  return printViaBrowser(buildKitchenTicketHTML(data, printer));
 }
 
 export async function printHTML(html: string, printer: PrinterSettings): Promise<ConnectionTestResult> {

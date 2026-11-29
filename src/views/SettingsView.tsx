@@ -6,7 +6,8 @@ import { testZraConnection } from "../lib/zra";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
-import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, defaultPrinterSettings } from "../lib/printer";
+import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, isDesktopRawSupported, listDesktopPrinters, defaultPrinterSettings } from "../lib/printer";
+import type { DesktopPrinterInfo } from "../lib/printer";
 import { getActiveStoreId } from "../lib/activeStore";
 import {
   readCachedConfig,
@@ -1980,9 +1981,24 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
   const [printingTest, setPrintingTest] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string; detail?: string } | null>(null);
+  const [queues, setQueues] = useState<DesktopPrinterInfo[]>([]);
 
   const btSupported = isBluetoothSupported();
   const usbSupported = isWebUSBSupported();
+  const rawSupported = isDesktopRawSupported();
+
+  // Desktop USB printing goes through the Windows spooler, so the picker lists
+  // real installed print queues instead of asking for a device name.
+  useEffect(() => {
+    if (!rawSupported) return;
+    let cancelled = false;
+    void listDesktopPrinters().then((printers) => {
+      if (!cancelled) setQueues(printers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawSupported]);
 
   function patch(part: Partial<PrinterSettings>) {
     setPrinter({ ...printer, ...part });
@@ -2109,8 +2125,25 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
 
           {printer.connection_type === "usb" && (
             <div className="space-y-3 rounded-lg border border-ink-200 bg-ink-50 p-3">
-              <Field label="USB device name" value={printer.usb_name} onChange={(v) => patch({ usb_name: v })} placeholder="Auto-detected on connect" />
-              {!usbSupported && (
+              {rawSupported ? (
+                <>
+                  <PrinterSelect
+                    label="Windows printer queue"
+                    value={printer.printer_name}
+                    onChange={(v) => patch({ printer_name: v, usb_name: v })}
+                    options={[
+                      { value: "", label: queues.length === 0 ? "No printers installed" : "Select a printer…" },
+                      ...queues.map((q) => ({ value: q.name, label: `${q.displayName}${q.isDefault ? " (default)" : ""}` })),
+                    ]}
+                  />
+                  <p className="text-xs text-ink-500">
+                    Raw ESC/POS is sent straight to the queue, so paper cuts, drawer kicks and beeps work.
+                  </p>
+                </>
+              ) : (
+                <Field label="USB device name" value={printer.usb_name} onChange={(v) => patch({ usb_name: v })} placeholder="Auto-detected on connect" />
+              )}
+              {!usbSupported && !rawSupported && (
                 <p className="text-xs text-amber-700">
                   WebUSB is not available in this browser. Use Chrome or Edge on desktop, or switch to Bluetooth or Network.
                 </p>
@@ -2168,16 +2201,14 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
               )}
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
-              {printer.connection_type !== "network" && (
-                <button
-                  type="button"
-                  onClick={handleTestConnection}
-                  disabled={testing || printer.connection_type === "none"}
-                  className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
-                >
-                  {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={testing || printer.connection_type === "none"}
+                className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+              >
+                {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
+              </button>
               <button
                 type="button"
                 onClick={handlePrintTest}

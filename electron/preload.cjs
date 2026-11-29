@@ -7,5 +7,8 @@ contextBridge.exposeInMainWorld("pos", {
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke("pos:get-version"),
   printHtml: (html, options) => ipcRenderer.invoke("pos:print-html", html, options),
+  printRaw: (payload) => ipcRenderer.invoke("pos:print-raw", payload),
+  testRaw: (payload) => ipcRenderer.invoke("pos:test-raw", payload),
+  listPrinters: () => ipcRenderer.invoke("pos:list-printers"),
   exportDiagnostics: (report) => ipcRenderer.invoke("pos:export-diagnostics", report),
 });
