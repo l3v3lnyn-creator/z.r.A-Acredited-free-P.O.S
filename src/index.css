@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
 #root { height: 100%; overflow: hidden; }
 
@@ -23,6 +24,100 @@ body {
     letter-spacing: -0.022em;
   }
   ::selection { background: rgba(44, 138, 98, 0.2); color: #133e2f; }
+}
+
+/* ── Dark mode surface overrides ── */
+:root.dark body {
+  background: #0f0e0c;
+  color: #e8e6e1;
+}
+:root.dark .app-main {
+  background-color: #131210;
+  background-image:
+    radial-gradient(1000px 520px at 8% -8%, rgba(44, 138, 98, 0.10), transparent 60%),
+    radial-gradient(820px 460px at 102% 2%, rgba(184, 138, 68, 0.07), transparent 58%),
+    linear-gradient(180deg, #16140f 0%, #100f0d 100%);
+}
+:root.dark .app-header {
+  background:
+    radial-gradient(700px 160px at 8% -80%, rgba(234, 211, 161, 0.12), transparent 70%),
+    linear-gradient(102deg, #0a1f18 0%, #07140f 54%, #0d2620 100%);
+}
+:root.dark .page-toolbar {
+  background: rgba(20, 18, 15, 0.88);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+:root.dark .card,
+:root.dark .card-flat,
+:root.dark .surface {
+  background: #1c1a17;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.2), 0 2px 8px -2px rgba(0,0,0,0.25);
+}
+:root.dark .card:hover,
+:root.dark .card-hover:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+:root.dark .surface-muted {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+:root.dark .input {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #e8e6e1;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
+}
+:root.dark .input::placeholder { color: rgba(255, 255, 255, 0.3); }
+:root.dark .input:focus {
+  border-color: var(--env-primary, #2c8a62);
+  background: rgba(255, 255, 255, 0.07);
+  --tw-ring-color: rgba(44, 138, 98, 0.15);
+}
+:root.dark .btn-ghost {
+  color: #c4c0b8;
+}
+:root.dark .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0eee9;
+}
+:root.dark .btn-outline {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d8d5ce;
+  backdrop-filter: blur(8px);
+}
+:root.dark .btn-outline:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+:root.dark .chip-brand { background: rgba(44, 138, 98, 0.15); color: #6fc99e; ring-color: rgba(44, 138, 98, 0.2); }
+:root.dark .chip-success { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+:root.dark .chip-warning { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+:root.dark .chip-error { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+:root.dark .space-card {
+  background-color: #1c1a17;
+  background-image:
+    radial-gradient(140px 90px at 100% 0%, rgba(184, 138, 68, 0.08), transparent 72%),
+    linear-gradient(180deg, #1e1c18 0%, #191714 100%);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+:root.dark .app-bottom-nav {
+  background: rgba(16, 15, 13, 0.96);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+:root.dark .app-bottom-nav button[data-active="true"] { color: #6fc99e; }
+:root.dark ::-webkit-scrollbar-thumb { background: #3a362f; }
+:root.dark ::-webkit-scrollbar-thumb:hover { background: #4a453c; }
+:root.dark ::selection { background: rgba(44, 138, 98, 0.25); color: #a7e8c9; }
+
+/* Dark dropdown menus */
+:root.dark .app-header [class*="bg-[#fffdf9]"] {
+  background: #1c1a17 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+:root.dark .app-header [class*="bg-[#f7f4ed]"] {
+  background: rgba(255, 255, 255, 0.04) !important;
 }
 
 /* Android/iOS display cutouts and gesture bars */

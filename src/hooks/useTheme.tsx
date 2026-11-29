@@ -1,17 +1,19 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useBusinessMode } from "./useBusinessMode";
 
 type ThemeName = "retail" | "restaurant" | "hospitality" | "pharmacy" | "mechanic" | "services";
+type Appearance = "light" | "dark";
 
 interface ThemeContextValue {
   currentTheme: ThemeName;
-  setTheme: (theme: ThemeName) => void;
+  appearance: Appearance;
+  toggleAppearance: () => void;
+  setAppearance: (a: Appearance) => void;
   cssVars: Record<string, string>;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-// Default CSS variables for retail (fallback)
 const defaultCssVars: Record<string, string> = {
   "--env-primary": "#10b981",
   "--env-primary-light": "#34d399",
@@ -72,9 +74,17 @@ const themeCssVars: Record<string, Record<string, string>> = {
   },
 };
 
+function getInitialAppearance(): Appearance {
+  if (typeof window === "undefined") return "light";
+  const stored = localStorage.getItem("pos.appearance");
+  if (stored === "dark" || stored === "light") return stored;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const { mode, getEnvMeta } = useBusinessMode();
   const [cssVars, setCssVars] = useState<Record<string, string>>(defaultCssVars);
+  const [appearance, setAppearanceState] = useState<Appearance>(getInitialAppearance);
 
   const currentMeta = getEnvMeta(mode);
   const themeKey = currentMeta.archetype;
@@ -82,21 +92,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const vars = themeCssVars[themeKey] || defaultCssVars;
     setCssVars(vars);
-    
-    // Apply CSS variables to document root for global theming
+
     const root = document.documentElement;
     Object.entries(vars).forEach(([key, value]) => {
       root.style.setProperty(key, value);
     });
-    
-    // Add environment class for component-level styling
+
     document.body.classList.remove("env-retail", "env-restaurant", "env-hospitality", "env-pharmacy", "env-mechanic", "env-services");
     document.body.classList.add(`env-${themeKey}`);
   }, [themeKey]);
 
-  // Sync with mode changes from other tabs/windows
+  useEffect(() => {
+    const root = document.documentElement;
+    if (appearance === "dark") root.classList.add("dark");
+    else root.classList.remove("dark");
+    localStorage.setItem("pos.appearance", appearance);
+  }, [appearance]);
+
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
+      if (e.key === "pos.appearance" && (e.newValue === "dark" || e.newValue === "light")) {
+        setAppearanceState(e.newValue);
+      }
       if (e.key && e.key.startsWith("pos.businessMode")) {
         setCssVars(prev => ({ ...prev }));
       }
@@ -105,8 +122,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  const toggleAppearance = useCallback(() => {
+    setAppearanceState(prev => prev === "dark" ? "light" : "dark");
+  }, []);
+
+  const setAppearance = useCallback((a: Appearance) => {
+    setAppearanceState(a);
+  }, []);
+
   return (
-    <ThemeContext.Provider value={{ currentTheme: themeKey, setTheme: () => {}, cssVars }}>
+    <ThemeContext.Provider value={{ currentTheme: themeKey, appearance, toggleAppearance, setAppearance, cssVars }}>
       {children}
     </ThemeContext.Provider>
   );
