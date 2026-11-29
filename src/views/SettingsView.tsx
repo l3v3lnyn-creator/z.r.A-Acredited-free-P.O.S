@@ -8,6 +8,14 @@ import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
 import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, defaultPrinterSettings } from "../lib/printer";
 import { getActiveStoreId } from "../lib/activeStore";
+import {
+  readCachedConfig,
+  cacheConfig,
+  saveConfigRow,
+  readCachedLocations,
+  withoutTimestamps,
+  type ConfigTable,
+} from "../lib/repo/config";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -82,13 +90,27 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const { mode, setMode, isRestaurant, isHospitality, isMechanic, isServices } = useBusinessMode();
 
   const saveBusinessMode = async (newMode: string) => {
-    const { data: existing } = await supabase.from("other_settings").select("id").order("created_at", { ascending: false }).limit(1).maybeSingle();
-    const row = existing as { id: string } | null;
-    if (row) {
-      await supabase.from("other_settings").update({ business_mode: newMode, updated_at: new Date().toISOString() }).eq("id", row.id);
-    } else {
-      await supabase.from("other_settings").insert({ business_mode: newMode, currency_code: "ZMW", currency_symbol: "K", tax_inclusive: true, low_stock_alerts: true });
-    }
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
+    const cached = await readCachedConfig<OtherSettings>(storeId, "other_settings");
+    const base: OtherSettings = cached ?? {
+      id: "",
+      currency_code: "ZMW",
+      currency_symbol: "K",
+      tax_inclusive: true,
+      receipt_header: "",
+      low_stock_alerts: true,
+      business_mode: null,
+      item_sharing_mode: "shared",
+      default_environment_for_new_items: null,
+      created_at: "",
+      updated_at: "",
+    };
+    const saved = await saveConfigRow(storeId, "other_settings", {
+      ...withoutTimestamps(base),
+      business_mode: newMode,
+    });
+    setOther((prev) => (prev ? { ...prev, business_mode: newMode } : (saved as unknown as OtherSettings)));
     toasts.success(`Switched to ${newMode} mode`);
   };
 
@@ -102,6 +124,35 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const load = async () => {
     setLoading(true);
+    const storeId = getActiveStoreId();
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+    const applyZra = (saved: ZraConfig | null) => {
+      setZra(saved);
+      setZraProvider(saved && hasDigitaxKey(saved.digitax_api_key) ? "digitax" : saved && hasVsdcKey(saved.api_key) ? "vsdc" : "digitax");
+    };
+
+    if (offline) {
+      if (storeId) {
+        const [zraC, mmC, coC, prC, otC, locsC] = await Promise.all([
+          readCachedConfig<ZraConfig>(storeId, "zra_config"),
+          readCachedConfig<MmConfig>(storeId, "mobile_money_config"),
+          readCachedConfig<CompanySettings>(storeId, "company_settings"),
+          readCachedConfig<PrinterSettings>(storeId, "printer_settings"),
+          readCachedConfig<OtherSettings>(storeId, "other_settings"),
+          readCachedLocations(storeId),
+        ]);
+        applyZra(zraC);
+        setMm(mmC);
+        setCompany(coC);
+        setPrinter(prC);
+        setOther(otC);
+        setLocations(locsC);
+      }
+      setLoading(false);
+      return;
+    }
+
     const [zraRes, mmRes, coRes, prRes, otRes, locRes] = await Promise.all([
       supabase.from("zra_config").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
       supabase.from("mobile_money_config").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
@@ -110,18 +161,30 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
       supabase.from("other_settings").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
       supabase.from("inventory_locations").select("*").order("name", { ascending: true }),
     ]);
-    if (zraRes.error) {
-      toasts.error(zraRes.error.message);
+
+    const resolve = async <T,>(
+      res: { data: unknown; error: { message: string } | null },
+      table: ConfigTable,
+    ): Promise<T | null> => {
+      if (!res.error && res.data) {
+        if (storeId) await cacheConfig(storeId, table, res.data);
+        return res.data as T;
+      }
+      const cached = storeId ? await readCachedConfig<T>(storeId, table) : null;
+      if (!cached && res.error) toasts.error(res.error.message);
+      return cached;
+    };
+
+    applyZra(await resolve<ZraConfig>(zraRes, "zra_config"));
+    setMm(await resolve<MmConfig>(mmRes, "mobile_money_config"));
+    setCompany(await resolve<CompanySettings>(coRes, "company_settings"));
+    setPrinter(await resolve<PrinterSettings>(prRes, "printer_settings"));
+    setOther(await resolve<OtherSettings>(otRes, "other_settings"));
+    if (locRes.error) {
+      setLocations(storeId ? await readCachedLocations(storeId) : []);
     } else {
-      const saved = (zraRes.data as ZraConfig) ?? null;
-      setZra(saved);
-      setZraProvider(saved && hasDigitaxKey(saved.digitax_api_key) ? "digitax" : saved && hasVsdcKey(saved.api_key) ? "vsdc" : "digitax");
+      setLocations((locRes.data as InventoryLocation[]) ?? []);
     }
-    if (mmRes.error) toasts.error(mmRes.error.message); else setMm((mmRes.data as MmConfig) ?? null);
-    if (coRes.error) toasts.error(coRes.error.message); else setCompany((coRes.data as CompanySettings) ?? null);
-    if (prRes.error) toasts.error(prRes.error.message); else setPrinter((prRes.data as PrinterSettings) ?? null);
-    if (otRes.error) toasts.error(otRes.error.message); else setOther((otRes.data as OtherSettings) ?? null);
-    if (locRes.error) toasts.error(locRes.error.message); else setLocations((locRes.data as InventoryLocation[]) ?? []);
     setLoading(false);
   };
 
@@ -131,7 +194,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!zra) return false;
     setSavingZra(true);
     const useDigitax = zraProvider === "digitax";
-    const { error } = await supabase.from("zra_config").update({
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      toasts.error("No active store");
+      return false;
+    }
+    const saved = await saveConfigRow(storeId, "zra_config", {
+      id: zra.id || null,
       api_key: useDigitax ? "" : zra.api_key.trim(),
       base_url: zra.base_url.trim(), tpin: zra.tpin.trim(),
       branch_id: zra.branch_id.trim(), device_id: zra.device_id.trim(),
@@ -141,13 +210,9 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
       digitax_base_url: zra.digitax_base_url.trim(),
       digitax_environment: zra.digitax_environment,
       zra_enabled: zra.zra_enabled,
-      updated_at: new Date().toISOString(),
-    }).eq("id", zra.id);
+    });
+    setZra(saved as unknown as ZraConfig);
     setSavingZra(false);
-    if (error) {
-      toasts.error(error.message);
-      return false;
-    }
 
     if (!zra.zra_enabled) {
       toasts.success("ZRA settings saved. ZRA compliance is off — sales are recorded without fiscalisation.");
@@ -178,17 +243,16 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const setZraEnabled = async (enabled: boolean) => {
     if (!zra) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     setSavingZraToggle(true);
-    const { error } = await supabase.from("zra_config").update({
+    const saved = await saveConfigRow(storeId, "zra_config", {
+      ...withoutTimestamps(zra),
+      id: zra.id || null,
       zra_enabled: enabled,
-      updated_at: new Date().toISOString(),
-    }).eq("id", zra.id);
+    });
     setSavingZraToggle(false);
-    if (error) {
-      toasts.error(error.message);
-      return;
-    }
-    setZra({ ...zra, zra_enabled: enabled });
+    setZra(saved as unknown as ZraConfig);
     toasts.success(
       enabled
         ? "ZRA compliance enabled — sales will be fiscalised."
@@ -198,23 +262,18 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const saveMm = async () => {
     if (!mm) return;
-    setSavingMm(true);
-    const { error } = await supabase.from("mobile_money_config").update({
-      mtn_subscription_key: mm.mtn_subscription_key, mtn_api_user: mm.mtn_api_user, mtn_api_key: mm.mtn_api_key,
-      mtn_target_environment: mm.mtn_target_environment, mtn_base_url: mm.mtn_base_url,
-      mtn_business_msisdn: mm.mtn_business_msisdn,
-      airtel_client_id: mm.airtel_client_id, airtel_client_secret: mm.airtel_client_secret,
-      airtel_base_url: mm.airtel_base_url, airtel_country: mm.airtel_country, airtel_currency: mm.airtel_currency,
-      airtel_business_msisdn: mm.airtel_business_msisdn,
-      zamtel_api_key: mm.zamtel_api_key, zamtel_base_url: mm.zamtel_base_url, zamtel_merchant_code: mm.zamtel_merchant_code,
-      zamtel_business_msisdn: mm.zamtel_business_msisdn,
-      callback_url: mm.callback_url, environment: mm.environment, manual_mode: mm.manual_mode, updated_at: new Date().toISOString(),
-    }).eq("id", mm.id);
-    setSavingMm(false);
-    if (error) {
-      toasts.error(error.message);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      toasts.error("No active store");
       return;
     }
+    setSavingMm(true);
+    const saved = await saveConfigRow(storeId, "mobile_money_config", {
+      ...withoutTimestamps(mm),
+      id: mm.id || null,
+    });
+    setMm(saved as unknown as MmConfig);
+    setSavingMm(false);
 
     // Turning API mode on with blank keys is the exact failure that produced
     // "Airtel auth failed" at checkout. Warn before the cashier hits it.
@@ -249,78 +308,55 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   const saveCompany = async () => {
     if (!company) return;
-    setSavingCompany(true);
-    const payload = {
-      company_name: company.company_name, address: company.address, city: company.city,
-      country: company.country, tin: company.tin, phone: company.phone, email: company.email,
-      logo_url: company.logo_url, updated_at: new Date().toISOString(),
-    };
-    let error;
-    if (company.id) {
-      ({ error } = await supabase.from("company_settings").update(payload).eq("id", company.id));
-    } else {
-      const { data, error: insErr } = await supabase.from("company_settings").insert(payload).select("*").maybeSingle();
-      error = insErr;
-      if (data) setCompany(data as CompanySettings);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      toasts.error("No active store");
+      return;
     }
+    setSavingCompany(true);
+    const saved = await saveConfigRow(storeId, "company_settings", {
+      ...withoutTimestamps(company),
+      id: company.id || null,
+    });
+    setCompany(saved as unknown as CompanySettings);
     setSavingCompany(false);
-    if (error) toasts.error(error.message); else toasts.success("Company settings saved");
+    toasts.success("Company settings saved");
   };
 
   const savePrinter = async () => {
     if (!printer) return;
-    setSavingPrinter(true);
-    const payload = {
-      connection_type: printer.connection_type, printer_name: printer.printer_name,
-      paper_width: printer.paper_width, ip_address: printer.ip_address, port: printer.port,
-      copies: printer.copies, footer_text: printer.footer_text, auto_print: printer.auto_print,
-      font_size: printer.font_size, show_logo: printer.show_logo, show_cashier_name: printer.show_cashier_name,
-      show_tax_breakdown: printer.show_tax_breakdown, show_barcode: printer.show_barcode,
-      header_alignment: printer.header_alignment, line_spacing: printer.line_spacing, margin: printer.margin,
-      show_company_name: printer.show_company_name, show_company_address: printer.show_company_address,
-      show_company_tin: printer.show_company_tin, show_company_phone: printer.show_company_phone,
-      show_customer_name: printer.show_customer_name, show_payment_method: printer.show_payment_method,
-      show_change: printer.show_change, show_receipt_number: printer.show_receipt_number,
-      show_datetime: printer.show_datetime,
-      bluetooth_device_id: printer.bluetooth_device_id ?? null,
-      bluetooth_device_name: printer.bluetooth_device_name ?? null,
-      last_tested_at: printer.last_tested_at ?? null,
-      last_test_result: printer.last_test_result ?? null,
-      updated_at: new Date().toISOString(),
-    };
-    let error;
-    if (printer.id) {
-      ({ error } = await supabase.from("printer_settings").update(payload).eq("id", printer.id));
-    } else {
-      const { data, error: insErr } = await supabase.from("printer_settings").insert(payload).select("*").maybeSingle();
-      error = insErr;
-      if (data) setPrinter(data as PrinterSettings);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      toasts.error("No active store");
+      return;
     }
+    setSavingPrinter(true);
+    const saved = await saveConfigRow(storeId, "printer_settings", {
+      ...withoutTimestamps(printer),
+      id: printer.id || null,
+    });
+    setPrinter(saved as unknown as PrinterSettings);
     setSavingPrinter(false);
-    if (error) toasts.error(error.message); else toasts.success("Printer settings saved");
+    toasts.success("Printer settings saved");
   };
 
   const saveOther = async () => {
     if (!other) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      toasts.error("No active store");
+      return;
+    }
     setSavingOther(true);
-    const payload = {
-      currency_code: other.currency_code, currency_symbol: other.currency_symbol,
-      tax_inclusive: other.tax_inclusive, receipt_header: other.receipt_header,
-      low_stock_alerts: other.low_stock_alerts,
+    const saved = await saveConfigRow(storeId, "other_settings", {
+      ...withoutTimestamps(other),
+      id: other.id || null,
       item_sharing_mode: other.item_sharing_mode || "shared",
       default_environment_for_new_items: other.default_environment_for_new_items || null,
-      updated_at: new Date().toISOString(),
-    };
-    let error;
-    if (other.id) {
-      ({ error } = await supabase.from("other_settings").update(payload).eq("id", other.id));
-    } else {
-      const { data, error: insErr } = await supabase.from("other_settings").insert(payload).select("*").maybeSingle();
-      error = insErr;
-      if (data) setOther(data as OtherSettings);
-    }
+    });
+    setOther(saved as unknown as OtherSettings);
     setSavingOther(false);
-    if (error) toasts.error(error.message); else toasts.success("Settings saved");
+    toasts.success("Settings saved");
   };
 
   // Restaurant-specific save/load functions
