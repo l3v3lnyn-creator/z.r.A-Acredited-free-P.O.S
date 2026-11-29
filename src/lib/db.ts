@@ -303,6 +303,10 @@ export class PosDatabase extends Dexie {
       employees: "id, store_id, employee_no, is_active",
       payroll_runs: "id, store_id, period, status",
     });
+    // The sync engine queries the outbox by (store, status) on every tick.
+    this.version(3).stores({
+      outbox: "op_id, store_id, entity, status, next_attempt_at, created_at, [store_id+status]",
+    });
   }
 }
 

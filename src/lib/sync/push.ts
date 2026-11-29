@@ -169,7 +169,7 @@ export async function pushOnce(storeId: string, deviceId: string, limit = 50): P
 
 export async function problemCount(storeId: string): Promise<{ failed: number; conflicts: number }> {
   const [failed, conflicts] = await Promise.all([
-    db.outbox.where({ store_id: storeId, status: "failed" }).count(),
+    db.outbox.where("[store_id+status]").equals([storeId, "failed"]).count(),
     db.conflicts.where({ store_id: storeId }).filter((c) => c.resolved_at === null).count(),
   ]);
   return { failed, conflicts };

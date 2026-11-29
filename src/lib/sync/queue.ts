@@ -45,11 +45,20 @@ export async function enqueueOp(op: OutboxOp): Promise<void> {
  */
 export async function claimBatch(storeId: string, limit = 50): Promise<OutboxOp[]> {
   const now = Date.now();
-  const all = await db.outbox.where({ store_id: storeId }).toArray();
-  const done = new Set(all.filter((o) => o.status === "done").map((o) => o.op_id));
+  const byStatus = (status: OutboxOp["status"]) =>
+    db.outbox.where("[store_id+status]").equals([storeId, status]);
 
-  const candidates = all
-    .filter((o) => (o.status === "pending" || o.status === "failed") && o.next_attempt_at <= now)
+  // Only the rows that could be sent are materialised; the `done` set is read
+  // as keys so a day of finished ops does not load full payloads.
+  const [pending, failed, doneIds] = await Promise.all([
+    byStatus("pending").toArray(),
+    byStatus("failed").toArray(),
+    byStatus("done").primaryKeys(),
+  ]);
+  const done = new Set(doneIds.map(String));
+
+  const candidates = [...pending, ...failed]
+    .filter((o) => o.next_attempt_at <= now)
     .sort((a, b) => a.created_at - b.created_at);
 
   const batch: OutboxOp[] = [];
@@ -118,7 +127,10 @@ export async function markConflict(opId: string, error: string): Promise<void> {
  * anything that previously failed (e.g. while the server was unreachable).
  */
 export async function wakeFailedOps(storeId: string): Promise<void> {
-  const failed = await db.outbox.where({ store_id: storeId, status: "failed" }).toArray();
+  const failed = await db.outbox
+    .where("[store_id+status]")
+    .equals([storeId, "failed"])
+    .toArray();
   // Quarantined ops are left alone: their payload is known to be invalid, so
   // retrying only burns a round-trip on every sync.
   const retryable = failed.filter((op) => op.attempts < QUARANTINE_ATTEMPTS);
@@ -132,7 +144,10 @@ export async function wakeFailedOps(storeId: string): Promise<void> {
 
 /** Reset ops left inflight by a crash so they are retried on next start. */
 export async function recoverInflight(storeId: string): Promise<void> {
-  const stuck = await db.outbox.where({ store_id: storeId, status: "inflight" }).toArray();
+  const stuck = await db.outbox
+    .where("[store_id+status]")
+    .equals([storeId, "inflight"])
+    .toArray();
   if (stuck.length === 0) return;
   await db.transaction("rw", db.outbox, async () => {
     for (const op of stuck) {
