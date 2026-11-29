@@ -54,19 +54,8 @@ export async function refreshProducts(storeId: string): Promise<number> {
     }
   });
 
-  // Enqueue sync ops for products (entity: "product" is in OutboxEntity union)
-  for (const p of products) {
-    const op = makeOp({
-      storeId,
-      deviceId: getDeviceId(),
-      entity: "product",
-      entityId: p.id,
-      op: "update",
-      payload: { ...p, store_id: undefined },
-    });
-    await enqueueOp(op);
-  }
-
+  // Read path only: these rows came *from* the server, so queueing them back
+  // created a push/pull loop that grew the outbox by every product on each visit.
   return products.length;
 }
 
@@ -106,30 +95,7 @@ export async function refreshMenu(storeId: string): Promise<number> {
     await db.menu_items.bulkPut(items as any);
   });
 
-  // Enqueue sync ops for menu categories and items
-  for (const c of categories) {
-    const op = makeOp({
-      storeId,
-      deviceId: getDeviceId(),
-      entity: "menu_category",
-      entityId: c.id,
-      op: "update",
-      payload: { ...c, store_id: undefined },
-    });
-    await enqueueOp(op);
-  }
-  for (const i of items) {
-    const op = makeOp({
-      storeId,
-      deviceId: getDeviceId(),
-      entity: "menu_item",
-      entityId: i.id,
-      op: "update",
-      payload: { ...i, store_id: undefined },
-    });
-    await enqueueOp(op);
-  }
-
+  // Read path only: see refreshProducts — re-queueing server rows caused a loop.
   return items.length;
 }
 
@@ -145,19 +111,7 @@ export async function refreshTables(storeId: string): Promise<number> {
   const rows = ((data ?? []) as RestaurantTable[]).map((t) => ({ ...t, store_id: storeId })) as LocalTable[];
   if (rows.length > 0) await db.restaurant_tables.bulkPut(rows);
 
-  // Enqueue sync op for table (entity: "table" is in OutboxEntity union)
-  if (rows.length > 0) {
-    const op = makeOp({
-      storeId,
-      deviceId: getDeviceId(),
-      entity: "table",
-      entityId: rows[0].id,
-      op: "update",
-      payload: { ...rows[0], store_id: undefined },
-    });
-    await enqueueOp(op);
-  }
-
+  // Read path only: see refreshProducts — re-queueing server rows caused a loop.
   return rows.length;
 }
 
