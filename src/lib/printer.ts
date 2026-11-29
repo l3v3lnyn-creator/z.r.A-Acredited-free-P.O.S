@@ -1,6 +1,11 @@
 import type { PrinterSettings } from "./types";
 import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
+import { getActiveStoreId } from "./activeStore";
+import { cacheConfig, readCachedConfig } from "./repo/config";
+import type { DesktopPrinterInfo } from "../types/desktop";
+
+export type { DesktopPrinterInfo } from "../types/desktop";
 
 export interface ConnectionTestResult {
   ok: boolean;
@@ -494,15 +499,122 @@ function withBluetoothLock<T>(task: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------
 
 export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
-  const { data, error } = await supabase
-    .from("printer_settings")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const storeId = getActiveStoreId();
+  if (!storeId) return null;
 
-  if (error) throw new Error(error.message);
-  return (data as PrinterSettings | null) ?? null;
+  // Cache-first so receipt printing keeps its settings when offline.
+  const cached = await readCachedConfig<PrinterSettings>(storeId, "printer_settings");
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return cached;
+
+  try {
+    const { data, error } = await supabase
+      .from("printer_settings")
+      .select("*")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) return cached;
+    if (data) {
+      await cacheConfig(storeId, "printer_settings", data);
+      return data as PrinterSettings;
+    }
+    return cached;
+  } catch {
+    return cached;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Desktop raw ESC/POS transport
+// ---------------------------------------------------------------------------
+//
+// The desktop shell can write raw ESC/POS bytes straight to a LAN printer
+// (TCP 9100) or to a Windows print queue (RAW datatype). That is the same
+// transport the WnO POS driver layer uses, and it is what makes thermal
+// receipt printing work without going through the system print dialog.
+
+function desktopBridge() {
+  return typeof window !== "undefined" ? window.pos : undefined;
+}
+
+export function isDesktopRawSupported(): boolean {
+  return Boolean(desktopBridge()?.printRaw);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/** Installed Windows print queues, for the USB printer picker. */
+export async function listDesktopPrinters(): Promise<DesktopPrinterInfo[]> {
+  const bridge = desktopBridge();
+  if (!bridge?.listPrinters) return [];
+  try {
+    return await bridge.listPrinters();
+  } catch {
+    return [];
+  }
+}
+
+async function printViaDesktopRaw(
+  printer: PrinterSettings,
+  label: string,
+  bytes: Uint8Array,
+): Promise<ConnectionTestResult | null> {
+  const bridge = desktopBridge();
+  if (!bridge?.printRaw) return null;
+
+  const isNetwork = printer.connection_type === "network";
+  const printerName = printer.printer_name.trim();
+
+  if (isNetwork && !printer.ip_address.trim()) {
+    return { ok: false, message: "Enter the printer IP address first" };
+  }
+  if (!isNetwork && !printerName) {
+    return {
+      ok: false,
+      message: "Choose an installed printer first",
+      detail: "Open Settings → Printer and pick the Windows print queue for this printer.",
+    };
+  }
+
+  try {
+    const result = await bridge.printRaw({
+      transport: isNetwork ? "network" : "usb",
+      host: isNetwork ? printer.ip_address.trim() : undefined,
+      port: isNetwork ? printer.port || 9100 : undefined,
+      printerName: isNetwork ? undefined : printerName,
+      data: bytesToBase64(bytes),
+    });
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+        detail: result.detail,
+        fallbackAvailable: true,
+      };
+    }
+
+    return {
+      ok: true,
+      message: `Printed ${label} via ${isNetwork ? "network" : "USB"}`,
+      detail: result.message,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Raw printing failed",
+      fallbackAvailable: true,
+    };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -525,6 +637,37 @@ export async function testConnection(printer: PrinterSettings): Promise<Connecti
 }
 
 async function testUSB(printer: PrinterSettings): Promise<ConnectionTestResult> {
+  const bridge = desktopBridge();
+
+  // Desktop: a USB thermal printer is an installed Windows queue. Sending raw
+  // bytes through the spooler is far more reliable than the WebUSB path.
+  if (bridge?.listPrinters) {
+    const name = printer.printer_name.trim();
+    if (!name) {
+      return {
+        ok: false,
+        message: "Choose an installed printer first",
+        detail: "Pick the printer from the list, then test again.",
+      };
+    }
+    const printers = await listDesktopPrinters();
+    const match = printers.find(
+      (p) => p.name.toLowerCase() === name.toLowerCase() || p.displayName.toLowerCase() === name.toLowerCase(),
+    );
+    if (!match) {
+      return {
+        ok: false,
+        message: `"${name}" is not installed on this computer`,
+        detail: "Install the printer driver in Windows, then refresh the printer list.",
+      };
+    }
+    return {
+      ok: true,
+      message: `Windows printer found: ${match.displayName}`,
+      detail: "Print a test receipt to verify the paper width and ESC/POS settings.",
+    };
+  }
+
   if (typeof navigator === "undefined" || !("usb" in navigator)) {
     return {
       ok: false,
@@ -559,9 +702,24 @@ async function testNetwork(printer: PrinterSettings): Promise<ConnectionTestResu
   const port = printer.port || 9100;
   if (!ip) return { ok: false, message: "Enter the printer IP address first" };
 
-  // Browser JavaScript cannot open a raw TCP socket. This check only sees
-  // whether the printer answers an HTTP request; it cannot prove raw port 9100
-  // printing works. The browser print dialog is still the actual print path.
+  const bridge = desktopBridge();
+  if (bridge?.testRaw) {
+    try {
+      const result = await bridge.testRaw({ host: ip, port });
+      return {
+        ok: result.ok,
+        message: result.message,
+        detail: result.ok
+          ? "The raw printing port is reachable. Print a test receipt to verify the paper width and ESC/POS settings."
+          : result.detail ?? "Check that the printer is powered on, on the same network, and that raw port 9100 is enabled.",
+      };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : "Could not reach the printer" };
+    }
+  }
+
+  // Browser fallback: an HTTP probe only proves the host is up; it cannot
+  // prove raw port 9100 printing works.
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
@@ -871,6 +1029,32 @@ function encodeText(value: string): Uint8Array {
   return new TextEncoder().encode(sanitizeEscPosText(value));
 }
 
+/**
+ * WnO stores raw printer commands as comma-separated hex ("1b,40"). Anything
+ * malformed falls back to the generic ESC/POS default so a bad setting can
+ * never send random bytes to a customer's printer.
+ */
+const DEFAULT_COMMANDS = {
+  init: [0x1b, 0x40],
+  cut: [0x1d, 0x56, 0x00],
+  drawer: [0x1b, 0x70, 0x00, 0x19, 0xfa],
+  beep: [0x1b, 0x42, 0x03, 0x03],
+} as const;
+
+function escPosCommand(value: string | null | undefined, fallback: readonly number[]): number[] {
+  const text = (value ?? "").trim();
+  if (!text) return [...fallback];
+  const bytes = text
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => Number.parseInt(part, 16));
+  if (bytes.length === 0 || bytes.some((byte) => !Number.isFinite(byte) || byte < 0 || byte > 255)) {
+    return [...fallback];
+  }
+  return bytes;
+}
+
 interface EscPosBuilder {
   chunks: Uint8Array[];
   push: (bytes: number[] | Uint8Array) => void;
@@ -881,8 +1065,11 @@ interface EscPosBuilder {
   align: (value: "left" | "center" | "right") => void;
   bold: (value: boolean) => void;
   doubleHeight: (value: boolean) => void;
+  size: (value: number) => void;
   feed: (lines?: number) => void;
   cut: () => void;
+  beep: () => void;
+  drawer: () => void;
   raster: (raster: RasterImage) => void;
 }
 
@@ -914,11 +1101,24 @@ function createEscPosBuilder(printer: PrinterSettings): EscPosBuilder {
   };
   const bold = (value: boolean) => push([0x1b, 0x45, value ? 1 : 0]);
   const doubleHeight = (value: boolean) => push([0x1b, 0x21, value ? 0x10 : 0x00]);
+  // GS ! n: character width/height multipliers. WnO stores the receipt font as
+  // a dot height (23 default), so map it onto the nearest ESC/POS size.
+  const size = (value: number) => {
+    const dots = Number.isFinite(value) && value > 0 ? value : 23;
+    const scale = dots >= 40 ? 3 : dots >= 30 ? 2 : 1;
+    const height = Math.min(7, scale) << 4;
+    const width = Math.min(7, scale);
+    push([0x1d, 0x21, height | width]);
+  };
   const feed = (lines = 1) => push([0x1b, 0x64, Math.max(0, Math.min(255, lines))]);
   const cut = () => {
     feed(3);
-    push([0x1d, 0x56, 0x00]);
+    push(escPosCommand(printer.comm_cut, DEFAULT_COMMANDS.cut));
   };
+  // ESC B n t (or the printer's own configured buzzer command).
+  const beep = () => push(escPosCommand(printer.comm_beep, DEFAULT_COMMANDS.beep));
+  // ESC p m t1 t2: cash drawer kick on pin 2.
+  const drawer = () => push(escPosCommand(printer.comm_drawer, DEFAULT_COMMANDS.drawer));
   const raster = (image: RasterImage) => {
     push([
       0x1d,
@@ -933,7 +1133,7 @@ function createEscPosBuilder(printer: PrinterSettings): EscPosBuilder {
     push(image.data);
   };
 
-  return { chunks, push, text, line, row, divider, align, bold, doubleHeight, feed, cut, raster };
+  return { chunks, push, text, line, row, divider, align, bold, doubleHeight, size, feed, cut, beep, drawer, raster };
 }
 
 function buildReceiptBody(
@@ -946,27 +1146,42 @@ function buildReceiptBody(
   const brand = receiptBrand(data);
   const cashier = data.cashierName?.trim() || "Unknown";
 
-  builder.push([0x1b, 0x40]); // Initialise printer.
+  builder.push(escPosCommand(printer.comm_initial, DEFAULT_COMMANDS.init));
   builder.push([0x1b, 0x74, 0x00]); // PC437 code page.
   builder.push([0x1b, 0x33, printer.line_spacing === "compact" ? 24 : printer.line_spacing === "spacious" ? 40 : 30]);
+  if (printer.enable_beep || printer.beep_on_print) builder.beep();
+
+  const marginTop = Math.max(0, Math.min(8, Math.round((printer.margin_top || 0) / 4)));
+  if (marginTop > 0) builder.feed(marginTop);
+
   builder.align(printer.header_alignment === "left" || printer.header_alignment === "right" ? printer.header_alignment : "center");
+
+  // WnO `header` is free text printed above the company block.
+  const headerText = (printer.header || printer.header_text || "").trim();
+  if (headerText) {
+    for (const headerLine of wrapText(headerText, width)) builder.line(headerLine);
+  }
+
   if (printer.show_company_name) {
     builder.bold(true);
-    builder.doubleHeight(true);
+    builder.size((printer.font_size_wn || 23) + 8);
     builder.line(brand);
-    builder.doubleHeight(false);
+    builder.size(printer.font_size_wn || 23);
     builder.bold(false);
   }
   if (printer.show_company_address) builder.line(data.companyAddress || "Lusaka, Zambia");
   if (printer.show_company_phone && data.companyPhone) builder.line(`Tel: ${data.companyPhone}`);
-  if (printer.show_company_tin) builder.line(`TPIN: ${data.tpin || "-"}`);
+  if (printer.show_company_tin || printer.display_tax_number) builder.line(`TPIN: ${data.tpin || "-"}`);
 
   builder.align("left");
   builder.divider();
-  if (printer.show_receipt_number) builder.row("Receipt #:", String(data.localReceiptNo || (data.rcptNo != null ? data.rcptNo : "Pending")));
-  if (printer.show_datetime) builder.row("Date:", formatDate(data.createdAt));
-  if (printer.show_cashier_name) builder.row("Cashier:", cashier);
-  if (printer.show_customer_name && data.customerName) builder.row("Customer:", data.customerName);
+  const showInvoice = printer.show_receipt_number || printer.display_invoice_number;
+  if (showInvoice) builder.row("Receipt #:", String(data.localReceiptNo || (data.rcptNo != null ? data.rcptNo : "Pending")));
+  if (printer.show_datetime || printer.display_order_time) builder.row("Date:", formatDate(data.createdAt));
+  if (printer.show_cashier_name || printer.display_staff_name) builder.row("Cashier:", cashier);
+  if ((printer.show_customer_name || printer.display_customer_info) && data.customerName) {
+    builder.row("Customer:", data.customerName);
+  }
   builder.divider();
 
   for (const item of data.lines) {
@@ -1032,8 +1247,15 @@ function buildReceiptBody(
   for (const footerLine of wrapText(receiptFooter(data, printer), width)) {
     builder.line(footerLine);
   }
-  builder.feed(2);
-  builder.cut();
+  // WnO `footer` is free text printed below the receipt footer.
+  const footerText = (printer.footer || "").trim();
+  if (footerText) {
+    for (const footerLine of wrapText(footerText, width)) builder.line(footerLine);
+  }
+  const marginBottom = Math.max(0, Math.min(8, Math.round((printer.margin_bottom || 0) / 4)));
+  builder.feed(2 + marginBottom);
+  if ((printer.enable_drawer || printer.open_drawer) && data.paymentMethod === "cash") builder.drawer();
+  if (printer.cut_paper !== false) builder.cut();
 }
 
 async function qrDataUrlToRaster(dataUrl: string, printer: PrinterSettings): Promise<RasterImage | null> {
@@ -1094,7 +1316,8 @@ export function buildReceiptEscPos(
   qrRaster: RasterImage | null = null,
 ): Uint8Array {
   const printer = resolvedPrinter(printerInput);
-  const copies = Math.max(1, Math.min(5, Number(printer.copies) || 1));
+  const requested = Number(printer.copies) > 1 ? Number(printer.copies) : Number(printer.print_num);
+  const copies = Math.max(1, Math.min(5, requested || 1));
   const parts: Uint8Array[] = [];
 
   for (let copy = 0; copy < copies; copy++) {
