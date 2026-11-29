@@ -6,7 +6,7 @@ import { testZraConnection } from "../lib/zra";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { Modal } from "../components/Modal";
-import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported } from "../lib/printer";
+import { testConnection, printTestReceipt, discoverBluetoothPrinter, isBluetoothSupported, isWebUSBSupported, defaultPrinterSettings } from "../lib/printer";
 import { getActiveStoreId } from "../lib/activeStore";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
@@ -333,11 +333,11 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
         supabase.from("restaurant_modifier_groups").select("*").order("created_at", { ascending: true }),
         supabase.from("restaurant_payment_methods").select("*").order("created_at", { ascending: true }),
       ]);
-      if (tgRes.data) setTableGroups(tgRes.data);
-      if (kdRes.data) setKitchenDisplays(kdRes.data);
-      if (crRes.data) setCourses(crRes.data);
-      if (mgRes.data) setModifierGroups(mgRes.data);
-      if (pmRes.data) setPaymentMethods(pmRes.data);
+      if (tgRes.data) setTableGroups(tgRes.data.map((g) => ({ id: g.id, name: g.name, active: g.active !== false })));
+      if (kdRes.data) setKitchenDisplays(kdRes.data.map((d) => ({ id: d.id, name: d.name, ip: d.ip ?? "", active: d.active !== false, courses: Array.isArray(d.courses) ? d.courses : [] })));
+      if (crRes.data) setCourses(crRes.data.map((c) => ({ id: c.id, name: c.name, prepTime: Number(c.prep_time) || 0 })));
+      if (mgRes.data) setModifierGroups(mgRes.data.map((g) => ({ id: g.id, name: g.name, minQty: !!g.min_qty, maxQty: !!g.max_qty })));
+      if (pmRes.data) setPaymentMethods(pmRes.data.map((p) => ({ id: p.id, name: p.name, type: Number(p.type) || 0, openDrawer: !!p.open_drawer, isDefault: !!p.is_default, active: p.active !== false })));
     } catch (e) {
       console.warn("Restaurant data load failed:", e);
     }
@@ -594,7 +594,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
               <PrinterSection printer={printer} setPrinter={setPrinter} toasts={toasts} onSave={savePrinter} saving={savingPrinter} />
             ) : (
               <EmptyState title="No printer configured" description="Set up a receipt printer to issue printed receipts." action={
-                <button className="btn-primary" onClick={() => setPrinter({ id: "", connection_type: "usb", printer_name: "", paper_width: 80, ip_address: "", port: 9100, copies: 1, footer_text: "", auto_print: false, font_size: "medium", show_logo: true, show_cashier_name: true, show_tax_breakdown: true, show_barcode: false, header_alignment: "center", line_spacing: "normal", margin: 0, show_company_name: true, show_company_address: true, show_company_tin: true, show_company_phone: false, show_customer_name: true, show_payment_method: true, show_change: true, show_receipt_number: true, show_datetime: true, bluetooth_device_id: null, bluetooth_device_name: null, last_tested_at: null, last_test_result: null, created_at: "", updated_at: "" })}>Add printer</button>
+                <button className="btn-primary" onClick={() => setPrinter(defaultPrinterSettings())}>Add printer</button>
               } />
             )}
           </SectionCard>
@@ -874,39 +874,34 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                 </select>
               </div>
 
-              {/* Current Item Statistics */}
+              {/* Current configuration summary */}
               {other && (
                 <div className="rounded-xl border border-ink-200 bg-ink-50 p-4">
-                  <h4 className="mb-3 font-semibold text-ink-900">Item Distribution Preview</h4>
-                  <p className="text-sm text-ink-500">
-                    Current sharing mode: <span className="font-semibold capitalize">{other.item_sharing_mode}</span>
-                    {other.item_sharing_mode !== "shared" && other.default_environment_for_new_items && (
-                      <> · Default environment: <span className="font-semibold">{(BUILT_IN_ENVS as Record<string, { name: string }>)?.[other.default_environment_for_new_items]?.name || other.default_environment_for_new_items}</span></>
-                    )}
+                  <h4 className="mb-2 font-semibold text-ink-900">Current Configuration</h4>
+                  <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-500">Sharing mode</dt>
+                      <dd className="font-medium capitalize text-ink-900">{other.item_sharing_mode}</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-500">Default environment</dt>
+                      <dd className="font-medium text-ink-900">
+                        {other.default_environment_for_new_items
+                          ? (BUILT_IN_ENVS as Record<string, { name: string }>)[other.default_environment_for_new_items]?.name
+                            || other.default_environment_for_new_items
+                          : "Active environment"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-500">Built-in environments</dt>
+                      <dd className="font-medium text-ink-900">{Object.keys(BUILT_IN_ENVS).length}</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-3 text-xs text-ink-400">
+                    The mode is applied to new items immediately and to existing items after the next sync.
                   </p>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                    <div className="flex justify-between"><span className="text-ink-500">Shared items:</span><span className="font-medium">—</span></div>
-                    <div className="flex justify-between"><span className="text-ink-500">Isolated items:</span><span className="font-medium">—</span></div>
-                    <div className="flex justify-between"><span className="text-ink-500">Environments configured:</span><span className="font-medium">{BUILT_IN_ENVS ? Object.keys(BUILT_IN_ENVS).length : 0}</span></div>
-                  </div>
-                  <p className="mt-2 text-xs text-ink-400">Detailed per-environment item counts will appear here after migration.</p>
                 </div>
               )}
-
-              {/* Migration Helper */}
-              <div className="rounded-xl border-2 border-dashed border-ink-200 bg-white p-4">
-                <h4 className="mb-2 font-semibold text-ink-900">Need to Migrate Existing Items?</h4>
-                <p className="mb-3 text-sm text-ink-500">
-                  Changing the sharing mode affects how existing products are visible across environments.
-                  Run the migration to re-assign items based on the new mode.
-                </p>
-                <div className="flex gap-2">
-                  <button className="btn-primary" onClick={async () => { toasts.info("Migration started — check console for progress"); console.log("Run migration script"); }}>
-                    Run Migration
-                  </button>
-                  <button className="btn" onClick={() => { console.log("Preview mode"); }}>Preview Changes</button>
-                </div>
-              </div>
             </div>
           </SectionCard>
 
@@ -1806,6 +1801,95 @@ function LocationsSection({ locations, toasts, onReload }: { locations: Inventor
   );
 }
 
+type PrinterTab = "connection" | "layout" | "commands" | "kitchen" | "display" | "margins";
+
+const PRINTER_TABS: { id: PrinterTab; label: string }[] = [
+  { id: "connection", label: "Connection" },
+  { id: "layout", label: "Layout" },
+  { id: "commands", label: "ESC/POS" },
+  { id: "kitchen", label: "Kitchen" },
+  { id: "display", label: "Display" },
+  { id: "margins", label: "Margins" },
+];
+
+function PrinterCheck({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="flex items-start gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
+      />
+      <span className="min-w-0">
+        <span className="block text-sm text-ink-700">{label}</span>
+        {hint && <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+function PrinterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <span className="label">{label}</span>
+      <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function PrinterNumber({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div>
+      <span className="label">{label}</span>
+      <input
+        className="input"
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value) || 0)}
+      />
+    </div>
+  );
+}
+
 function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
   printer: PrinterSettings;
   setPrinter: (p: PrinterSettings) => void;
@@ -1813,6 +1897,7 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
   onSave: () => void;
   saving: boolean;
 }) {
+  const [tab, setTab] = useState<PrinterTab>("connection");
   const [testing, setTesting] = useState(false);
   const [printingTest, setPrintingTest] = useState(false);
   const [pairing, setPairing] = useState(false);
@@ -1820,6 +1905,15 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
 
   const btSupported = isBluetoothSupported();
   const usbSupported = isWebUSBSupported();
+
+  function patch(part: Partial<PrinterSettings>) {
+    setPrinter({ ...printer, ...part });
+  }
+
+  function setConnectionType(value: string) {
+    const connType = value === "usb" ? 0 : value === "network" ? 1 : value === "bluetooth" ? 2 : 3;
+    patch({ connection_type: value, conn_type: connType });
+  }
 
   async function handleTestConnection() {
     setTesting(true);
@@ -1843,14 +1937,10 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
     setTestResult(null);
     const result = await printTestReceipt(printer);
     setTestResult(result);
-    if (result.ok) {
-      toasts.success(result.message);
-    } else {
-      toasts.error(result.message);
-    }
+    if (result.ok) toasts.success(result.message);
+    else toasts.error(result.message);
     if (result.deviceId || result.deviceName) {
-      setPrinter({
-        ...printer,
+      patch({
         ...(result.deviceId ? { bluetooth_device_id: result.deviceId } : {}),
         ...(result.deviceName ? { bluetooth_device_name: result.deviceName } : {}),
       });
@@ -1862,8 +1952,8 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
     setPairing(true);
     const result = await discoverBluetoothPrinter();
     if (result && "id" in result) {
-      setPrinter({ ...printer, connection_type: "bluetooth", bluetooth_device_id: result.id, bluetooth_device_name: result.name });
-      toasts.success(`Paired with ${result.name}. Tap Save printer to remember it.`);
+      patch({ connection_type: "bluetooth", conn_type: 2, bluetooth_device_id: result.id, bluetooth_device_name: result.name });
+      toasts.success(`Paired with ${result.name}. Save the printer to remember it.`);
     } else if (result && "error" in result) {
       toasts.error(result.error);
     } else {
@@ -1874,203 +1964,339 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <span className="label">Connection type</span>
-          <select className="input" value={printer.connection_type} onChange={(e) => setPrinter({ ...printer, connection_type: e.target.value })}>
-            <option value="usb">USB</option>
-            <option value="network">Network (LAN)</option>
-            <option value="bluetooth">Bluetooth</option>
-            <option value="none">None</option>
-          </select>
-        </div>
-        <Field label="Printer name" value={printer.printer_name} onChange={(v) => setPrinter({ ...printer, printer_name: v })} />
+      {/* Tab bar */}
+      <div className="flex flex-wrap gap-1 rounded-xl bg-ink-100 p-1">
+        {PRINTER_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === t.id
+                ? "bg-white text-ink-900 shadow-sm"
+                : "text-ink-500 hover:bg-white/60 hover:text-ink-700"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-        {printer.connection_type === "bluetooth" && (
-          <div className="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-blue-900">Bluetooth printer</p>
-                {printer.bluetooth_device_name ? (
-                  <p className="mt-0.5 text-xs text-blue-700">Paired: <span className="font-medium">{printer.bluetooth_device_name}</span></p>
-                ) : (
-                  <p className="mt-0.5 text-xs text-blue-600">No device paired yet. Tap "Pair device" to discover Bluetooth printers nearby.</p>
-                )}
+      {tab === "connection" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PrinterSelect
+              label="Connection type"
+              value={printer.connection_type}
+              onChange={setConnectionType}
+              options={[
+                { value: "usb", label: "USB" },
+                { value: "network", label: "Network (LAN)" },
+                { value: "bluetooth", label: "Bluetooth" },
+                { value: "none", label: "None" },
+              ]}
+            />
+            <Field label="Printer name" value={printer.printer_name} onChange={(v) => patch({ printer_name: v })} placeholder="e.g. Front counter" />
+            <Field label="Model" value={printer.model} onChange={(v) => patch({ model: v })} placeholder="TM-T88V, T20II, T82II…" />
+            <PrinterSelect
+              label="Print job type"
+              value={String(printer.print_type)}
+              onChange={(v) => patch({ print_type: Number(v) })}
+              options={[
+                { value: "1", label: "Receipt" },
+                { value: "2", label: "Kitchen ticket" },
+                { value: "3", label: "Label" },
+              ]}
+            />
+            <PrinterSelect
+              label="Paper width (mm)"
+              value={String(printer.paper_width)}
+              onChange={(v) => patch({ paper_width: Number(v) })}
+              options={[
+                { value: "58", label: "58mm" },
+                { value: "80", label: "80mm" },
+              ]}
+            />
+            <PrinterNumber label="Paper height (mm, 0 = continuous)" value={printer.paper_height} min={0} onChange={(v) => patch({ paper_height: v })} />
+          </div>
+
+          {printer.connection_type === "network" && (
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-ink-200 bg-ink-50 p-3 sm:grid-cols-2">
+              <Field label="IP address" value={printer.ip_address} onChange={(v) => patch({ ip_address: v })} placeholder="192.168.1.50" />
+              <PrinterNumber label="Port" value={printer.port} min={1} max={65535} onChange={(v) => patch({ port: v || 9100 })} />
+              <Field label="Hosting IP (cloud print)" value={printer.hosting_ip} onChange={(v) => patch({ hosting_ip: v })} />
+              <Field label="Service name" value={printer.service_name} onChange={(v) => patch({ service_name: v })} />
+            </div>
+          )}
+
+          {printer.connection_type === "usb" && (
+            <div className="space-y-3 rounded-lg border border-ink-200 bg-ink-50 p-3">
+              <Field label="USB device name" value={printer.usb_name} onChange={(v) => patch({ usb_name: v })} placeholder="Auto-detected on connect" />
+              {!usbSupported && (
+                <p className="text-xs text-amber-700">
+                  WebUSB is not available in this browser. Use Chrome or Edge on desktop, or switch to Bluetooth or Network.
+                </p>
+              )}
+            </div>
+          )}
+
+          {printer.connection_type === "bluetooth" && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-blue-900">Bluetooth printer</p>
+                  {printer.bluetooth_device_name ? (
+                    <p className="mt-0.5 text-xs text-blue-700">Paired: <span className="font-medium">{printer.bluetooth_device_name}</span></p>
+                  ) : (
+                    <p className="mt-0.5 text-xs text-blue-600">No device paired yet. Pair a nearby BLE ESC/POS printer.</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePairBluetooth}
+                  disabled={pairing || !btSupported}
+                  className="btn flex-shrink-0 border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                >
+                  {pairing ? <Spinner size={14} /> : null}
+                  {printer.bluetooth_device_name ? "Re-pair" : "Pair device"}
+                </button>
               </div>
-              <button onClick={handlePairBluetooth} disabled={pairing || !btSupported} className="btn flex-shrink-0 border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50">
-                {pairing ? <Spinner size={14} /> : null}
-                {printer.bluetooth_device_name ? "Re-pair" : "Pair device"}
+              <div className="mt-3">
+                <Field label="Bluetooth device name" value={printer.bt_name} onChange={(v) => patch({ bt_name: v })} />
+              </div>
+              <p className="mt-2 text-xs text-blue-700/80">
+                BLE ESC/POS only. Bluetooth Classic (SPP) printers cannot be reached by a browser — use the Android print dialog instead.
+              </p>
+              {!btSupported && (
+                <p className="mt-2 text-xs text-amber-700">Web Bluetooth is not supported here. Use Chrome or Edge on desktop/Android.</p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <PrinterCheck label="Enable this printer" hint="Disabled printers are skipped when printing." checked={printer.enable} onChange={(v) => patch({ enable: v })} />
+            <PrinterCheck label="Auto-print after each sale" hint="Send the receipt as soon as a sale completes." checked={printer.auto_print} onChange={(v) => patch({ auto_print: v })} />
+          </div>
+
+          {/* Diagnostics */}
+          <div className="rounded-lg border border-ink-200 bg-ink-50 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">Diagnostics</p>
+              {printer.last_tested_at && (
+                <span className="text-xs text-ink-400">
+                  Last tested: {new Date(printer.last_tested_at).toLocaleString()}
+                  {printer.last_test_result === "success" && <span className="ml-1 text-emerald-600">— passed</span>}
+                </span>
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {printer.connection_type !== "network" && (
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={testing || printer.connection_type === "none"}
+                  className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50"
+                >
+                  {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handlePrintTest}
+                disabled={printingTest || printer.connection_type === "none"}
+                className="btn-primary px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+              >
+                {printingTest ? <><Spinner size={14} /> Printing…</> : "Print test receipt"}
               </button>
             </div>
-            <p className="mt-2 text-xs text-blue-700/80">
-              Use a Bluetooth Low Energy (BLE) ESC/POS printer. Bluetooth Classic (SPP) printers cannot be reached by a web browser — if yours is Classic-only, use the Android print dialog or the printer maker's app.
-            </p>
-            {!btSupported && (
-              <p className="mt-2 text-xs text-amber-700">Web Bluetooth is not supported in this browser. Use Chrome or Edge on desktop/Android to pair Bluetooth thermal printers. iOS Safari is not supported.</p>
+            {printer.connection_type === "network" && (
+              <p className="mt-2 text-[11px] text-ink-500">
+                Network printers are sent directly to the printer over TCP. Use <span className="font-medium">Print test receipt</span> to verify the queue.
+              </p>
+            )}
+            {testResult && (
+              <div className={`mt-2 rounded-md p-2 text-xs ${testResult.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+                <p className="font-medium">{testResult.ok ? "Connection successful" : "Connection failed"}</p>
+                <p className="mt-0.5">{testResult.message}</p>
+                {testResult.detail && <p className="mt-0.5 text-ink-500">{testResult.detail}</p>}
+              </div>
             )}
           </div>
-        )}
+        </div>
+      )}
 
-        {printer.connection_type === "usb" && !usbSupported && (
-          <div className="sm:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
-            <p className="text-xs text-amber-700">WebUSB is not supported in this browser. Use Chrome or Edge on desktop to connect USB thermal printers. On mobile, switch to Bluetooth or Network connection.</p>
+      {tab === "layout" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PrinterSelect
+              label="Font size"
+              value={printer.font_size}
+              onChange={(v) => patch({ font_size: v })}
+              options={[
+                { value: "small", label: "Small" },
+                { value: "medium", label: "Medium" },
+                { value: "large", label: "Large" },
+              ]}
+            />
+            <PrinterSelect
+              label="Header alignment"
+              value={printer.header_alignment}
+              onChange={(v) => patch({ header_alignment: v })}
+              options={[
+                { value: "left", label: "Left" },
+                { value: "center", label: "Center" },
+                { value: "right", label: "Right" },
+              ]}
+            />
+            <PrinterSelect
+              label="Line spacing"
+              value={printer.line_spacing}
+              onChange={(v) => patch({ line_spacing: v })}
+              options={[
+                { value: "compact", label: "Compact" },
+                { value: "normal", label: "Normal" },
+                { value: "spacious", label: "Spacious" },
+              ]}
+            />
+            <PrinterNumber label="Font size (dots)" value={printer.font_size_wn} min={8} max={48} onChange={(v) => patch({ font_size_wn: v })} />
+            <PrinterSelect
+              label="Label format"
+              value={String(printer.label_format)}
+              onChange={(v) => patch({ label_format: Number(v) })}
+              options={[
+                { value: "0", label: "Receipt" },
+                { value: "1", label: "Label" },
+                { value: "2", label: "Shelf label" },
+              ]}
+            />
+            <PrinterSelect
+              label="Language"
+              value={printer.lang}
+              onChange={(v) => patch({ lang: v })}
+              options={[
+                { value: "0", label: "English" },
+                { value: "1", label: "French" },
+                { value: "2", label: "Portuguese" },
+                { value: "3", label: "Chinese" },
+              ]}
+            />
           </div>
-        )}
 
-        {printer.connection_type === "network" && (
-          <>
-            <Field label="IP address" value={printer.ip_address} onChange={(v) => setPrinter({ ...printer, ip_address: v })} />
-            <Field label="Port" value={String(printer.port)} onChange={(v) => setPrinter({ ...printer, port: Number(v) || 9100 })} />
-          </>
-        )}
-
-        <div>
-          <span className="label">Paper width (mm)</span>
-          <select className="input" value={printer.paper_width} onChange={(e) => setPrinter({ ...printer, paper_width: Number(e.target.value) })}>
-            <option value={58}>58mm</option>
-            <option value={80}>80mm</option>
-          </select>
-        </div>
-        <Field label="Copies" value={String(printer.copies)} onChange={(v) => setPrinter({ ...printer, copies: Number(v) || 1 })} />
-        <Field label="Footer text" value={printer.footer_text} onChange={(v) => setPrinter({ ...printer, footer_text: v })} full />
-        <label className="flex items-center gap-2 sm:col-span-2">
-          <input type="checkbox" checked={printer.auto_print} onChange={(e) => setPrinter({ ...printer, auto_print: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Automatically print receipt after each sale</span>
-        </label>
-      </div>
-
-      {/* Connection & Printer Test */}
-      <div className="rounded-lg border border-ink-200 bg-ink-50 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">Diagnostics</p>
-          {printer.last_tested_at && (
-            <span className="text-xs text-ink-400">
-              Last tested: {new Date(printer.last_tested_at).toLocaleString()}
-              {printer.last_test_result === "success" && <span className="ml-1 text-emerald-600">— passed</span>}
-            </span>
-          )}
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {printer.connection_type !== "network" && (
-            <button onClick={handleTestConnection} disabled={testing || printer.connection_type === "none"} className="btn border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50">
-              {testing ? <><Spinner size={14} /> Testing…</> : "Test connection"}
-            </button>
-          )}
-          <button onClick={handlePrintTest} disabled={printingTest || printer.connection_type === "none"} className="btn-primary px-3 py-1.5 text-xs font-medium disabled:opacity-50">
-            {printingTest ? <><Spinner size={14} /> Printing…</> : "Print test receipt"}
-          </button>
-        </div>
-        {printer.connection_type === "network" && (
-          <p className="mt-2 text-[11px] text-ink-500">Network printers are sent through the Android/browser print service. Use <span className="font-medium">Print test receipt</span> to verify the queue.</p>
-        )}
-        {testResult && (
-          <div className={`mt-2 rounded-md p-2 text-xs ${testResult.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
-            <p className="font-medium">{testResult.ok ? "Connection successful" : "Connection failed"}</p>
-            <p className="mt-0.5">{testResult.message}</p>
-            {testResult.detail && <p className="mt-0.5 text-ink-500">{testResult.detail}</p>}
+          <div className="grid grid-cols-1 gap-3">
+            <Field label="Header text (above company name)" value={printer.header_text} onChange={(v) => patch({ header_text: v })} full />
+            <Field label="Receipt header" value={printer.header} onChange={(v) => patch({ header: v })} full />
+            <Field label="Receipt footer" value={printer.footer_text} onChange={(v) => patch({ footer: v })} full />
+            <Field label="Logo file name" value={printer.logo_name} onChange={(v) => patch({ logo_name: v })} placeholder="logo.png" />
+            <Field label="Bottom image file name" value={printer.bottom_image_name} onChange={(v) => patch({ bottom_image_name: v })} placeholder="footer.png" />
           </div>
-        )}
-      </div>
 
-      {/* Print layout */}
-      <div className="border-t border-ink-200 pt-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">Print layout</p>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <span className="label">Font size</span>
-          <select className="input" value={printer.font_size} onChange={(e) => setPrinter({ ...printer, font_size: e.target.value })}>
-            <option value="small">Small</option>
-            <option value="medium">Medium</option>
-            <option value="large">Large</option>
-          </select>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <PrinterCheck label="Show company logo" checked={printer.show_logo} onChange={(v) => patch({ show_logo: v })} />
+            <PrinterCheck label="Print logo as raster image" hint="Slower but works on printers without native logo support." checked={printer.is_raster_image} onChange={(v) => patch({ is_raster_image: v })} />
+          </div>
         </div>
-        <div>
-          <span className="label">Header alignment</span>
-          <select className="input" value={printer.header_alignment} onChange={(e) => setPrinter({ ...printer, header_alignment: e.target.value })}>
-            <option value="left">Left</option>
-            <option value="center">Center</option>
-            <option value="right">Right</option>
-          </select>
-        </div>
-        <div>
-          <span className="label">Line spacing</span>
-          <select className="input" value={printer.line_spacing} onChange={(e) => setPrinter({ ...printer, line_spacing: e.target.value })}>
-            <option value="compact">Compact</option>
-            <option value="normal">Normal</option>
-            <option value="spacious">Spacious</option>
-          </select>
-        </div>
-        <div>
-          <span className="label">Side margin (mm)</span>
-          <input className="input" type="number" min={0} max={10} value={printer.margin} onChange={(e) => setPrinter({ ...printer, margin: Number(e.target.value) || 0 })} />
-        </div>
-        <div className="sm:col-span-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={printer.show_logo} onChange={(e) => setPrinter({ ...printer, show_logo: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-            <span className="text-sm text-ink-700">Show company logo</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={printer.show_cashier_name} onChange={(e) => setPrinter({ ...printer, show_cashier_name: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-            <span className="text-sm text-ink-700">Show cashier name</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={printer.show_tax_breakdown} onChange={(e) => setPrinter({ ...printer, show_tax_breakdown: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-            <span className="text-sm text-ink-700">Show tax breakdown</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={printer.show_barcode} onChange={(e) => setPrinter({ ...printer, show_barcode: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-            <span className="text-sm text-ink-700">Print barcode / QR</span>
-          </label>
-        </div>
-      </div>
+      )}
 
-      {/* Show on receipt */}
-      <div className="border-t border-ink-200 pt-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">Show on receipt</p>
-      </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_company_name} onChange={(e) => setPrinter({ ...printer, show_company_name: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Company name</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_company_address} onChange={(e) => setPrinter({ ...printer, show_company_address: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Company address</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_company_tin} onChange={(e) => setPrinter({ ...printer, show_company_tin: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Company TIN</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_company_phone} onChange={(e) => setPrinter({ ...printer, show_company_phone: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Company phone</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_customer_name} onChange={(e) => setPrinter({ ...printer, show_customer_name: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Customer name</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_payment_method} onChange={(e) => setPrinter({ ...printer, show_payment_method: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Payment method</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_change} onChange={(e) => setPrinter({ ...printer, show_change: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Change given</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_receipt_number} onChange={(e) => setPrinter({ ...printer, show_receipt_number: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Receipt number</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={printer.show_datetime} onChange={(e) => setPrinter({ ...printer, show_datetime: e.target.checked })} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span className="text-sm text-ink-700">Date &amp; time</span>
-        </label>
-      </div>
+      {tab === "commands" && (
+        <div className="space-y-3">
+          <p className="text-xs text-ink-500">
+            Raw ESC/POS commands sent to the printer. Values are comma-separated hex bytes, exactly as used by the WnO printer engine.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Initialization" value={printer.comm_initial} onChange={(v) => patch({ comm_initial: v })} placeholder="1b,40" />
+            <Field label="Title size" value={printer.comm_title_size} onChange={(v) => patch({ comm_title_size: v })} placeholder="1b,21,00" />
+            <Field label="Cut paper" value={printer.comm_cut} onChange={(v) => patch({ comm_cut: v })} placeholder="1d,56,00" />
+            <Field label="Drawer kick" value={printer.comm_drawer} onChange={(v) => patch({ comm_drawer: v })} placeholder="1b,70,00,19,fa" />
+            <Field label="Beep" value={printer.comm_beep} onChange={(v) => patch({ comm_beep: v })} placeholder="1b,42,03,03" />
+            <PrinterNumber label="Copies per job" value={printer.print_num} min={1} max={10} onChange={(v) => patch({ print_num: v || 1 })} />
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <PrinterCheck label="Cut paper after printing" checked={printer.cut_paper} onChange={(v) => patch({ cut_paper: v })} />
+            <PrinterCheck label="Open cash drawer after cash sale" checked={printer.open_drawer} onChange={(v) => patch({ open_drawer: v })} />
+            <PrinterCheck label="Beep before printing" checked={printer.beep_on_print} onChange={(v) => patch({ beep_on_print: v })} />
+            <PrinterCheck label="Enable printer beep" checked={printer.enable_beep} onChange={(v) => patch({ enable_beep: v })} />
+            <PrinterCheck label="Enable cash drawer" checked={printer.enable_drawer} onChange={(v) => patch({ enable_drawer: v })} />
+            <PrinterCheck label="Print items separately" hint="Print each line as its own ticket." checked={printer.print_separate} onChange={(v) => patch({ print_separate: v })} />
+          </div>
+        </div>
+      )}
 
-      <div className="flex justify-end">
-        <button className="btn-primary" onClick={onSave} disabled={saving}>{saving ? <Spinner size={16} /> : null}Save printer</button>
+      {tab === "kitchen" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Kitchen printer queue" value={printer.kitchen_printer_name} onChange={(v) => patch({ kitchen_printer_name: v })} placeholder="Windows print queue name" />
+            <PrinterNumber label="Kitchen copies" value={printer.copies} min={1} max={10} onChange={(v) => patch({ copies: v || 1 })} />
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <PrinterCheck label="Auto-print kitchen ticket on order send" checked={printer.kitchen_auto_print} onChange={(v) => patch({ kitchen_auto_print: v })} />
+            <PrinterCheck label="Show table name" checked={printer.display_table_name} onChange={(v) => patch({ display_table_name: v })} />
+            <PrinterCheck label="Show guest number" checked={printer.display_guest_number} onChange={(v) => patch({ display_guest_number: v })} />
+            <PrinterCheck label="Show both item and kitchen names" checked={printer.display_both_names} onChange={(v) => patch({ display_both_names: v })} />
+            <PrinterCheck label="Show category name" checked={printer.display_category_name} onChange={(v) => patch({ display_category_name: v })} />
+            <PrinterCheck label="Show cancelled items" checked={printer.show_cancel_item} onChange={(v) => patch({ show_cancel_item: v })} />
+            <PrinterCheck label="Show zero-price items" checked={printer.display_item_zero_price} onChange={(v) => patch({ display_item_zero_price: v })} />
+            <PrinterCheck label="Show customer info" checked={printer.display_customer_info} onChange={(v) => patch({ display_customer_info: v })} />
+          </div>
+        </div>
+      )}
+
+      {tab === "display" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <PrinterCheck label="Company name" checked={printer.show_company_name} onChange={(v) => patch({ show_company_name: v })} />
+            <PrinterCheck label="Company address" checked={printer.show_company_address} onChange={(v) => patch({ show_company_address: v })} />
+            <PrinterCheck label="Company TIN" checked={printer.show_company_tin} onChange={(v) => patch({ show_company_tin: v })} />
+            <PrinterCheck label="Company phone" checked={printer.show_company_phone} onChange={(v) => patch({ show_company_phone: v })} />
+            <PrinterCheck label="Customer name" checked={printer.show_customer_name} onChange={(v) => patch({ show_customer_name: v })} />
+            <PrinterCheck label="Payment method" checked={printer.show_payment_method} onChange={(v) => patch({ show_payment_method: v })} />
+            <PrinterCheck label="Change given" checked={printer.show_change} onChange={(v) => patch({ show_change: v })} />
+            <PrinterCheck label="Receipt number" checked={printer.show_receipt_number} onChange={(v) => patch({ show_receipt_number: v })} />
+            <PrinterCheck label="Date & time" checked={printer.show_datetime} onChange={(v) => patch({ show_datetime: v })} />
+            <PrinterCheck label="Tax breakdown" checked={printer.show_tax_breakdown} onChange={(v) => patch({ show_tax_breakdown: v })} />
+            <PrinterCheck label="Cashier name" checked={printer.show_cashier_name} onChange={(v) => patch({ show_cashier_name: v })} />
+            <PrinterCheck label="Barcode / QR" checked={printer.show_barcode} onChange={(v) => patch({ show_barcode: v })} />
+          </div>
+          <div className="border-t border-ink-200 pt-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-500">Order fields</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <PrinterCheck label="Staff name" checked={printer.display_staff_name} onChange={(v) => patch({ display_staff_name: v })} />
+              <PrinterCheck label="Order number" checked={printer.display_order_number} onChange={(v) => patch({ display_order_number: v })} />
+              <PrinterCheck label="Invoice number" checked={printer.display_invoice_number} onChange={(v) => patch({ display_invoice_number: v })} />
+              <PrinterCheck label="Order time" checked={printer.display_order_time} onChange={(v) => patch({ display_order_time: v })} />
+              <PrinterCheck label="Tax number" checked={printer.display_tax_number} onChange={(v) => patch({ display_tax_number: v })} />
+              <PrinterCheck label="Tip guide" checked={printer.enable_tip_guide} onChange={(v) => patch({ enable_tip_guide: v })} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "margins" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <PrinterNumber label="Top (mm)" value={printer.margin_top} min={0} max={50} onChange={(v) => patch({ margin_top: v })} />
+            <PrinterNumber label="Bottom (mm)" value={printer.margin_bottom} min={0} max={50} onChange={(v) => patch({ margin_bottom: v })} />
+            <PrinterNumber label="Left (mm)" value={printer.margin_left} min={0} max={50} onChange={(v) => patch({ margin_left: v })} />
+            <PrinterNumber label="Right (mm)" value={printer.margin_right} min={0} max={50} onChange={(v) => patch({ margin_right: v })} />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PrinterNumber label="Legacy side margin (mm)" value={printer.margin} min={0} max={10} onChange={(v) => patch({ margin: v })} />
+            <Field label="POS device ID" value={printer.pos_device_id} onChange={(v) => patch({ pos_device_id: v })} placeholder="Optional terminal identifier" />
+          </div>
+          <p className="text-xs text-ink-500">
+            Margins are applied as blank feed lines around the receipt. Set 0 to use the printer's default.
+          </p>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between border-t border-ink-200 pt-3">
+        <p className="text-[11px] text-ink-400">
+          {printer.connection_type === "none" ? "No printer selected" : `${printer.connection_type.toUpperCase()} · ${printer.paper_width}mm`}
+        </p>
+        <button className="btn-primary" onClick={onSave} disabled={saving}>
+          {saving ? <Spinner size={16} /> : null}Save printer
+        </button>
       </div>
     </div>
   );
 }
+
