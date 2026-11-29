@@ -208,18 +208,22 @@ export interface LocalPayrollRun {
   updated_at: string;
 }
 
-export type OutboxEntity =
-  | "invoice"
-  | "payment"
-  | "stock_movement"
-  | "customer"
-  | "product"
-  | "menu_item"
-  | "menu_category"
-  | "table"
-  | "cash_tx"
-  | "setting"
-  | "location";
+/** Runtime list of sync entities; the type below is derived from it. */
+export const OUTBOX_ENTITIES = [
+  "invoice",
+  "payment",
+  "stock_movement",
+  "customer",
+  "product",
+  "menu_item",
+  "menu_category",
+  "table",
+  "cash_tx",
+  "setting",
+  "location",
+] as const;
+
+export type OutboxEntity = (typeof OUTBOX_ENTITIES)[number];
 
 export interface OutboxOp {
   op_id: string;

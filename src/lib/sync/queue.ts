@@ -92,6 +92,22 @@ export async function markFailed(opId: string, error: string, attempts: number):
   });
 }
 
+/** Attempt count reserved for ops that can never succeed. */
+export const QUARANTINE_ATTEMPTS = 999;
+
+/**
+ * Terminal failure. The op stays in the outbox for inspection, but
+ * `wakeFailedOps` skips it so a poison payload cannot loop forever.
+ */
+export async function markQuarantined(opId: string, reason: string): Promise<void> {
+  await db.outbox.update(opId, {
+    status: "failed",
+    last_error: `Quarantined: ${reason}`,
+    attempts: QUARANTINE_ATTEMPTS,
+    next_attempt_at: Date.now() + 24 * 60 * 60 * 1000,
+  });
+}
+
 export async function markConflict(opId: string, error: string): Promise<void> {
   await db.outbox.update(opId, { status: "conflict", last_error: error });
 }
@@ -103,9 +119,12 @@ export async function markConflict(opId: string, error: string): Promise<void> {
  */
 export async function wakeFailedOps(storeId: string): Promise<void> {
   const failed = await db.outbox.where({ store_id: storeId, status: "failed" }).toArray();
-  if (failed.length === 0) return;
+  // Quarantined ops are left alone: their payload is known to be invalid, so
+  // retrying only burns a round-trip on every sync.
+  const retryable = failed.filter((op) => op.attempts < QUARANTINE_ATTEMPTS);
+  if (retryable.length === 0) return;
   await db.transaction("rw", db.outbox, async () => {
-    for (const op of failed) {
+    for (const op of retryable) {
       await db.outbox.update(op.op_id, { next_attempt_at: 0 });
     }
   });
