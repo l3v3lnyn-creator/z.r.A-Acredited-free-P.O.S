@@ -511,18 +511,20 @@ export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
   }
 
   try {
-    const [prRes, coRes] = await Promise.all([
-      supabase.from("printer_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
-      supabase.from("company_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
-    ]);
+    // Use a single query to get printer_settings for this store (there should be just one).
+    const { data: prRow } = await supabase.from("printer_settings").select("*").eq("store_id", storeId).limit(1).maybeSingle();
+    // Get the latest company logo URL for this store.
+    const { data: coRow } = await supabase.from("company_settings").select("*").eq("store_id", storeId).limit(1).maybeSingle();
 
-    let printer: PrinterSettings | null = prRes.data as PrinterSettings | null;
-    const company = coRes.data as CompanySettings | null;
+    const printer = (prRow as unknown as PrinterSettings) ?? null;
+    const company = (coRow as unknown as CompanySettings) ?? null;
 
     if (printer) {
       // Merge company logo URL into printer settings for offline receipt printing.
       if (company?.logo_url && printer.company_logo_url !== company.logo_url) {
-        printer = { ...printer, company_logo_url: company.logo_url };
+        const merged = { ...printer, company_logo_url: company.logo_url };
+        await cacheConfig(storeId, "printer_settings", merged);
+        return merged;
       }
       await cacheConfig(storeId, "printer_settings", printer);
     }
