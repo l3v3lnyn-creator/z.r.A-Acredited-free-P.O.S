@@ -34,6 +34,7 @@ let snapshot: SyncSnapshot = {
 let running: Promise<void> | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let wired = false;
+let queued = false;
 
 function emit(): void {
   for (const fn of listeners) fn();
@@ -59,16 +60,28 @@ export function isOnline(): boolean {
   return typeof navigator === "undefined" ? true : navigator.onLine;
 }
 
+const ACTIVE_STATUSES = ["pending", "inflight", "failed", "conflict"] as const;
+
 async function refreshCounts(storeId: string): Promise<void> {
-  const [pending, problems] = await Promise.all([
-    db.outbox.where({ store_id: storeId }).filter((o) => o.status !== "done").count(),
+  // Count through the [store_id+status] index: a day of finished ops should
+  // never be scanned just to show how many changes are still waiting.
+  const [counts, problems] = await Promise.all([
+    Promise.all(
+      ACTIVE_STATUSES.map((status) => db.outbox.where("[store_id+status]").equals([storeId, status]).count()),
+    ),
     problemCount(storeId),
   ]);
+  const pending = counts.reduce((total, n) => total + n, 0);
   setState({ pending, failed: problems.failed, conflicts: problems.conflicts });
 }
 
 export async function syncNow(reason = "manual"): Promise<void> {
-  if (running) return running;
+  if (running) {
+    // A write landed while a pass was in flight. Run once more as soon as this
+    // pass settles so it is not left waiting for the 30s timer.
+    queued = true;
+    return running;
+  }
 
   const storeId = snapshot.storeId;
   if (!storeId) return;
@@ -102,19 +115,21 @@ export async function syncNow(reason = "manual"): Promise<void> {
         const pulled = await pullOnce(storeId);
         if (pulled.offline) {
           setState({ online: false, lastError: pulled.error ?? null });
+        } else if (pulled.error) {
+          // Reached the server but it refused the pull: stay online, keep the
+          // previous "last sync" time and surface the error for the next tick.
+          setState({ online: true, lastError: pulled.error });
         } else {
-          setState({ online: true });
-        }
+          try {
+            await fiscalisePendingInvoices(storeId);
+          } catch {
+            /* ZRA retries on a later cycle */
+          }
 
-        try {
-          await fiscalisePendingInvoices(storeId);
-        } catch {
-          /* ZRA retries on a later cycle */
+          await pruneDone(storeId);
+          setState({ online: true, lastSyncAt: new Date().toISOString() });
+          window.dispatchEvent(new CustomEvent("pos:data-changed", { detail: { storeId, reason } }));
         }
-
-        await pruneDone(storeId);
-        setState({ lastSyncAt: new Date().toISOString() });
-        window.dispatchEvent(new CustomEvent("pos:data-changed", { detail: { storeId, reason } }));
       }
 
       await refreshCounts(storeId);
@@ -124,6 +139,10 @@ export async function syncNow(reason = "manual"): Promise<void> {
     } finally {
       setState({ syncing: false });
       running = null;
+      if (queued) {
+        queued = false;
+        void syncNow("follow-up");
+      }
     }
   })();
 
