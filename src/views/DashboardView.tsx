@@ -4,6 +4,7 @@ import type { ZraInvoice, ZraProduct } from "../lib/types";
 import { formatMoney, formatShortDate } from "../lib/money";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { PageSkeleton } from "../components/Skeleton";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { localInvoices, localProducts } from "../lib/repo/reports";
 import { getActiveStoreId } from "../lib/activeStore";
@@ -247,7 +248,7 @@ export function DashboardView({ toasts }: { toasts?: any }) {
   const topProducts = useMemo(() => computeTopProducts(sales, 5), [sales]);
   const invStats = useMemo(() => computeInventoryStats(products), [products]);
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (loading) return <PageSkeleton />;
 
   const todayRevenue = daily[daily.length - 1]?.revenue ?? 0;
   const todayCount = daily[daily.length - 1]?.count ?? 0;
