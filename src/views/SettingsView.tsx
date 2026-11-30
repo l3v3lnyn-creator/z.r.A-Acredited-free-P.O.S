@@ -2356,6 +2356,7 @@ function PrinterSection({ printer, setPrinter, toasts, onSave, saving }: {
             <PrinterCheck label="Company address" checked={printer.show_company_address} onChange={(v) => patch({ show_company_address: v })} />
             <PrinterCheck label="Company TIN" checked={printer.show_company_tin} onChange={(v) => patch({ show_company_tin: v })} />
             <PrinterCheck label="Company phone" checked={printer.show_company_phone} onChange={(v) => patch({ show_company_phone: v })} />
+            <PrinterCheck label="Company logo" checked={printer.show_company_logo} onChange={(v) => patch({ show_company_logo: v })} />
             <PrinterCheck label="Customer name" checked={printer.show_customer_name} onChange={(v) => patch({ show_customer_name: v })} />
             <PrinterCheck label="Payment method" checked={printer.show_payment_method} onChange={(v) => patch({ show_payment_method: v })} />
             <PrinterCheck label="Change given" checked={printer.show_change} onChange={(v) => patch({ show_change: v })} />

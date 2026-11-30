@@ -133,6 +133,10 @@ export interface PrinterSettings {
   show_company_name: boolean; show_company_address: boolean; show_company_tin: boolean;
   show_company_phone: boolean; show_customer_name: boolean; show_payment_method: boolean;
   show_change: boolean; show_receipt_number: boolean; show_datetime: boolean;
+  /** Show company logo on receipt (uses logo_url from company_settings). */
+  show_company_logo: boolean;
+  /** Base64 or URL of company logo to print. Cached from company_settings.logo_url. */
+  company_logo_url: string | null;
   bluetooth_device_id: string | null; bluetooth_device_name: string | null;
   last_tested_at: string | null; last_test_result: string | null;
   // WnO POS printer settings

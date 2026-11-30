@@ -1,4 +1,4 @@
-import type { PrinterSettings } from "./types";
+import type { PrinterSettings, CompanySettings } from "./types";
 import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
 import { getActiveStoreId } from "./activeStore";
@@ -91,6 +91,8 @@ export function defaultPrinterSettings(): PrinterSettings {
     show_change: true,
     show_receipt_number: true,
     show_datetime: true,
+    show_company_logo: false,
+    company_logo_url: null,
     bluetooth_device_id: null,
     bluetooth_device_name: null,
     last_tested_at: null,
@@ -504,26 +506,37 @@ export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
 
   // Cache-first so receipt printing keeps its settings when offline.
   const cached = await readCachedConfig<PrinterSettings>(storeId, "printer_settings");
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return cached;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return mergeWithLogo(cached);
+  }
 
   try {
-    const { data, error } = await supabase
-      .from("printer_settings")
-      .select("*")
-      .eq("store_id", storeId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const [prRes, coRes] = await Promise.all([
+      supabase.from("printer_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
+      supabase.from("company_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
+    ]);
 
-    if (error) return cached;
-    if (data) {
-      await cacheConfig(storeId, "printer_settings", data);
-      return data as PrinterSettings;
+    let printer: PrinterSettings | null = prRes.data as PrinterSettings | null;
+    const company = coRes.data as CompanySettings | null;
+
+    if (printer) {
+      // Merge company logo URL into printer settings for offline receipt printing.
+      if (company?.logo_url && printer.company_logo_url !== company.logo_url) {
+        printer = { ...printer, company_logo_url: company.logo_url };
+      }
+      await cacheConfig(storeId, "printer_settings", printer);
     }
-    return cached;
+    return printer ?? mergeWithLogo(cached);
   } catch {
-    return cached;
+    return mergeWithLogo(cached);
   }
+}
+
+/** When offline, the cached printer settings may not have the logo_url merged. */
+function mergeWithLogo(printer: PrinterSettings | null): PrinterSettings | null {
+  if (!printer) return printer;
+  // Return as-is; the logo URL will be loaded from company_settings when online.
+  return printer;
 }
 
 // ---------------------------------------------------------------------------
@@ -949,6 +962,7 @@ export function buildReceiptHTML(
     @media print { html, body { width: ${width}mm; } body { padding: 3mm ${4 + margin}mm; } }
   </style></head><body>
     <div class="header">
+      ${printer.show_company_logo && printer.company_logo_url ? `<div class="center mb-1"><img src="${escapeHtml(printer.company_logo_url)}" alt="Company logo" style="max-width: 100%; height: auto; max-height: 25mm;" /></div>` : ""}
       ${printer.header?.trim() ? printer.header.trim().split("\n").map((line) => `<div class="sm">${escapeHtml(line)}</div>`).join("") : ""}
       ${printer.header_text?.trim() ? `<div class="sm">${escapeHtml(printer.header_text.trim())}</div>` : ""}
       ${printer.show_company_name ? `<div class="bold lg">${escapeHtml(brand)}</div>` : ""}
