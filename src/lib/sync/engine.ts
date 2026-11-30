@@ -159,6 +159,44 @@ export async function flushOutbox(storeId: string): Promise<void> {
   await refreshCounts(storeId);
 }
 
+/**
+ * Lightweight pull used by the 30s timer when there is nothing to push. It
+ * still advances `lastSyncAt` and tells the views to reload, so a device that
+ * is online keeps receiving other devices' changes without a full push pass.
+ */
+async function pollOnce(storeId: string): Promise<void> {
+  const pulled = await pullOnce(storeId);
+  if (pulled.offline) {
+    setState({ online: false, lastError: pulled.error ?? null });
+    return;
+  }
+  if (pulled.error) {
+    setState({ online: true, lastError: pulled.error });
+    return;
+  }
+  setState({ online: true, lastError: null, lastSyncAt: new Date().toISOString() });
+  window.dispatchEvent(new CustomEvent("pos:data-changed", { detail: { storeId, reason: "poll" } }));
+}
+
+function tick(): void {
+  const storeId = snapshot.storeId;
+  if (!storeId) return;
+  if (!isOnline()) {
+    setState({ online: false });
+    return;
+  }
+  if (snapshot.pending > 0 || snapshot.failed > 0) {
+    void syncNow("timer");
+    return;
+  }
+  void pollOnce(storeId).catch(() => undefined);
+}
+
+function ensureTimer(): void {
+  if (timer) return;
+  timer = setInterval(tick, 30_000);
+}
+
 export async function initSync(storeId: string): Promise<void> {
   if (snapshot.storeId !== storeId) {
     setState({
@@ -184,24 +222,11 @@ export async function initSync(storeId: string): Promise<void> {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") void syncNow("focus");
     });
-
-    timer = setInterval(() => {
-      if (!snapshot.storeId) return;
-      if (!isOnline()) {
-        setState({ online: false });
-        return;
-      }
-      if (snapshot.pending > 0 || snapshot.failed > 0) {
-        void syncNow("timer");
-      } else {
-        void pullOnce(snapshot.storeId)
-          .then(() => {
-            window.dispatchEvent(new CustomEvent("pos:data-changed", { detail: { storeId: snapshot.storeId, reason: "poll" } }));
-          })
-          .catch(() => undefined);
-      }
-    }, 30_000);
   }
+
+  // Keep the timer outside the one-time wiring so a re-login (stopSync then
+  // initSync) starts polling again without duplicating the listeners.
+  ensureTimer();
 
   await refreshCounts(storeId);
   await syncNow("start");
