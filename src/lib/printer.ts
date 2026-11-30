@@ -512,8 +512,8 @@ export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
 
   try {
     const [prRes, coRes] = await Promise.all([
-      supabase.from("printer_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
-      supabase.from("company_settings").select("*").eq("store_id", storeId).order("created_at", { descending: true }).limit(1).maybeSingle(),
+      supabase.from("printer_settings").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("company_settings").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
 
     let printer: PrinterSettings | null = prRes.data as PrinterSettings | null;
