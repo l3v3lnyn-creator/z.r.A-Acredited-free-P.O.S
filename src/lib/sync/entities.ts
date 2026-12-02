@@ -14,6 +14,8 @@ export const OUTBOX_ENTITIES = [
   "cash_tx",
   "setting",
   "location",
+  "restaurant_order",
+  "restaurant_order_item",
 ] as const;
 
 export type OutboxEntity = (typeof OUTBOX_ENTITIES)[number];

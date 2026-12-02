@@ -30,6 +30,8 @@ export interface CreateSaleInput {
   customerName?: string | null;
   deposit?: number;
   note?: string | null;
+  /** Menu sales have no stock ledger; set false to skip stock movements. */
+  trackStock?: boolean;
 }
 
 export interface CreateSaleResult {
@@ -127,29 +129,32 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
 
   const ops = [invoiceOp];
 
-  for (const line of input.lines) {
-    // The movement id must be stable across retries (idempotency key) and must
-    // be present in the payload: the server uses it as the ledger primary key.
-    const movementId = newId();
-    ops.push(
-      makeOp({
-        storeId,
-        deviceId,
-        entity: "stock_movement",
-        entityId: movementId,
-        op: "insert",
-        payload: {
-          id: movementId,
-          product_id: line.productId,
-          location_id: input.locationId ?? null,
-          delta: -line.qty,
-          reason: "sale",
-          invoice_localid: localid,
-          device_id: deviceId,
-        },
-        dependsOn: [invoiceOp.op_id],
-      }),
-    );
+  const trackStock = input.trackStock !== false;
+  if (trackStock) {
+    for (const line of input.lines) {
+      // The movement id must be stable across retries (idempotency key) and must
+      // be present in the payload: the server uses it as the ledger primary key.
+      const movementId = newId();
+      ops.push(
+        makeOp({
+          storeId,
+          deviceId,
+          entity: "stock_movement",
+          entityId: movementId,
+          op: "insert",
+          payload: {
+            id: movementId,
+            product_id: line.productId,
+            location_id: input.locationId ?? null,
+            delta: -line.qty,
+            reason: "sale",
+            invoice_localid: localid,
+            device_id: deviceId,
+          },
+          dependsOn: [invoiceOp.op_id],
+        }),
+      );
+    }
   }
 
   const paidNow = input.paymentMethod === "credit" ? deposit : gross;
@@ -179,6 +184,7 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
     await enqueueOps(ops);
 
     for (const line of input.lines) {
+      if (!trackStock) break;
       const product = await db.products.get(line.productId);
       if (product) {
         await db.products.update(line.productId, {

@@ -121,6 +121,32 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         else await db.restaurant_tables.put(r as never);
       }
       return rows.length;
+    case "restaurant_orders":
+      for (const r of rows) {
+        if (r.deleted_at) {
+          await db.restaurant_orders.delete(r.id);
+          await tombstone(storeId, "restaurant_order", r.id, String(r.deleted_at));
+          continue;
+        }
+        const existing = await db.restaurant_orders.get(r.id);
+        // A local edit that has not reached the server yet must win until the
+        // outbox drains, otherwise a pull would silently undo it.
+        if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
+        await db.restaurant_orders.put({ ...(existing ?? {}), ...(r as never), sync_state: "synced" });
+      }
+      return rows.length;
+    case "restaurant_order_items":
+      for (const r of rows) {
+        if (r.deleted_at) {
+          await db.restaurant_order_items.delete(r.id);
+          await tombstone(storeId, "restaurant_order_item", r.id, String(r.deleted_at));
+          continue;
+        }
+        const existing = await db.restaurant_order_items.get(r.id);
+        if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
+        await db.restaurant_order_items.put({ ...(existing ?? {}), ...(r as never) });
+      }
+      return rows.length;
     case "inventory_locations":
       for (const r of rows) await db.locations.put(r as never);
       return rows.length;

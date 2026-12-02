@@ -6,6 +6,8 @@ import type {
   MenuCategory,
   MenuItem,
   RestaurantTable,
+  RestaurantOrder,
+  OrderItem,
   ZraInvoice,
   CashTransaction,
 } from "./types";
@@ -39,6 +41,17 @@ export interface LocalMenuItem extends MenuItem {
 
 export interface LocalTable extends RestaurantTable {
   store_id: string;
+}
+
+export interface LocalOrderItem extends OrderItem {
+  store_id: string;
+  deleted_at?: string | null;
+}
+
+export interface LocalRestaurantOrder extends RestaurantOrder {
+  store_id: string;
+  sync_state?: SyncState;
+  deleted_at?: string | null;
 }
 
 export interface LocalCustomer {
@@ -262,6 +275,8 @@ export class PosDatabase extends Dexie {
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
   restaurant_tables!: Table<LocalTable, string>;
+  restaurant_orders!: Table<LocalRestaurantOrder, string>;
+  restaurant_order_items!: Table<LocalOrderItem, string>;
   customers!: Table<LocalCustomer, string>;
   invoices!: Table<LocalInvoice, string>;
   cash_transactions!: Table<LocalCashTransaction, string>;
@@ -306,6 +321,11 @@ export class PosDatabase extends Dexie {
     // The sync engine queries the outbox by (store, status) on every tick.
     this.version(3).stores({
       outbox: "op_id, store_id, entity, status, next_attempt_at, created_at, [store_id+status]",
+    });
+    // Restaurant orders and their lines are now first-class offline records.
+    this.version(4).stores({
+      restaurant_orders: "id, store_id, table_id, status, created_at, updated_at, [store_id+status]",
+      restaurant_order_items: "id, store_id, order_id, status, product_id, [order_id+status]",
     });
   }
 }

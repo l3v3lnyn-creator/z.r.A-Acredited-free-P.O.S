@@ -41,6 +41,10 @@ async function applyLocalSuccess(entity: string, entityId: string, result: Serve
     await db.menu_categories.update(entityId, patch);
   } else if (entity === "table") {
     await db.restaurant_tables.update(entityId, patch);
+  } else if (entity === "restaurant_order") {
+    await db.restaurant_orders.update(entityId, { ...patch, sync_state: "synced" });
+  } else if (entity === "restaurant_order_item") {
+    await db.restaurant_order_items.update(entityId, patch);
   }
 }
 
