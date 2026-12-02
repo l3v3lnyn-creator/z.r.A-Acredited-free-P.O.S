@@ -68,26 +68,29 @@ test.describe("hospitality offline flow", () => {
   });
 
   test.afterAll(async () => {
-    if (createdOrderNumbers.length > 0) {
-      const list = createdOrderNumbers.map((n) => `'${n.replace(/'/g, "''")}'`).join(",");
-      await managementQuery(`
-        delete from public.sale_payments where invoice_id in (
-          select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
+    try {
+      if (createdOrderNumbers.length > 0) {
+        const list = createdOrderNumbers.map((n) => `'${n.replace(/'/g, "''")}'`).join(",");
+        await managementQuery(`
+          delete from public.sale_payments where invoice_id in (
+            select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
+          );
+          delete from public.zra_invoices where id in (
+            select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
+          );
+          delete from public.restaurant_order_items where order_id in (
+            select id from public.restaurant_orders where order_number in (${list})
+          );
+          delete from public.restaurant_orders where order_number in (${list});
+        `);
+      }
+    } finally {
+      // Always put the store's environment back, even if cleanup failed.
+      if (originalMode) {
+        await managementQuery(
+          `update public.other_settings set business_mode = '${originalMode.replace(/'/g, "''")}' where store_id = '${STORE_ID}';`,
         );
-        delete from public.zra_invoices where id in (
-          select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
-        );
-        delete from public.restaurant_order_items where order_id in (
-          select id from public.restaurant_orders where order_number in (${list})
-        );
-        delete from public.restaurant_orders where order_number in (${list});
-      `);
-    }
-
-    if (originalMode) {
-      await managementQuery(
-        `update public.other_settings set business_mode = '${originalMode.replace(/'/g, "''")}' where store_id = '${STORE_ID}';`,
-      );
+      }
     }
   });
 

@@ -25,5 +25,10 @@ release
 
 *.tsbuildinfo
 build.log
+
+# Playwright output
+test-results
+playwright-report
+blob-report
 .v3/
 .bolt/
