@@ -13,6 +13,21 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { handleImageError } from "../lib/images";
 import { emptyTableHint, isOrderReady, orderStatusLabel } from "../lib/service";
+import { getActiveStoreId } from "../lib/activeStore";
+import { db } from "../lib/db";
+import { createSale, type PaymentMethod } from "../lib/repo/invoices";
+import {
+  closeOrderItems,
+  getOrder,
+  linkOrderInvoice,
+  listOpenOrders,
+  listTables,
+  saveOrder as saveLocalOrder,
+  setItemsStatus,
+  setOrderStatus,
+  setTableStatus,
+} from "../lib/repo/orders";
+import { flushOutbox } from "../lib/sync/engine";
 import { ReceiptModal, type ReceiptData, type TaxSummaryEntry } from "../components/ReceiptModal";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -116,37 +131,47 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
 
   const loadTables = useCallback(async () => {
     setLoadingTables(true);
-    let q = supabase.from("restaurant_tables").select("*").eq("is_active", true).order("table_number", { ascending: true });
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    const { data, error: err } = await q;
-    if (err) { toasts.error(err.message); }
-    else {
-      const tlist = (data as RestaurantTable[]) ?? [];
-      setTables(tlist);
-      const { data: orders } = await supabase
-        .from("restaurant_orders")
-        .select("id, order_number, table_id, table_number, server_name, total, created_at, status")
-        .in("status", ["open", "sent", "preparing", "ready", "served"])
-        .order("created_at", { ascending: true });
-      if (orders) {
-        const map: Record<string, { orderNumber: string; total: number; createdAt: string; status: string }> = {};
-        const service: ServiceOrder[] = [];
-        for (const o of orders as (ServiceOrder & { table_id: string | null })[]) {
-          if (o.table_id) map[o.table_id] = { orderNumber: o.order_number, total: Number(o.total), createdAt: o.created_at, status: o.status };
-          else if (o.table_number === SERVICE_ORDER_LABEL.takeaway || o.table_number === SERVICE_ORDER_LABEL.delivery) service.push(o);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setTables([]);
+      setTableOrders({});
+      setServiceOrders([]);
+      setLoadingTables(false);
+      return;
+    }
+    try {
+      setTables(await listTables(storeId, locationId));
+      const openOrders = await listOpenOrders(storeId, locationId);
+      const map: Record<string, { orderNumber: string; total: number; createdAt: string; status: string }> = {};
+      const service: ServiceOrder[] = [];
+      for (const order of openOrders) {
+        if (order.table_id) {
+          map[order.table_id] = {
+            orderNumber: order.order_number,
+            total: Number(order.total),
+            createdAt: order.created_at,
+            status: order.status,
+          };
+        } else if (
+          order.table_number === SERVICE_ORDER_LABEL.takeaway ||
+          order.table_number === SERVICE_ORDER_LABEL.delivery
+        ) {
+          service.push(order);
         }
-        setTableOrders(map);
-        setServiceOrders(service);
       }
+      setTableOrders(map);
+      setServiceOrders(service);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not load tables");
     }
     setLoadingTables(false);
   }, [locationId, toasts.error]);
 
   useEffect(() => { loadTables(); }, [loadTables]);
 
-  const hydrateOrder = (order: RestaurantOrder & { restaurant_order_items?: OrderItem[] }, fallbackSeats = 1) => {
+  const hydrateOrder = (order: RestaurantOrder & { items?: OrderItem[]; restaurant_order_items?: OrderItem[] }, fallbackSeats = 1) => {
     setActiveOrder(order);
-    const items = order.restaurant_order_items ?? [];
+    const items = order.items ?? order.restaurant_order_items ?? [];
     setSentItems(items.filter((i) => i.status !== "pending" && i.status !== "cancelled"));
     const pending = items.filter((i) => i.status === "pending");
     if (pending.length > 0) {
@@ -189,16 +214,19 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     setScreen("order");
     toasts.info("Unsaved order restored");
     if (restoredOrderId) {
-      supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").eq("id", restoredOrderId).maybeSingle().then(({ data }) => {
-        if (!data) return;
-        hydrateOrder(data as RestaurantOrder & { restaurant_order_items?: OrderItem[] }, restoredPartySize);
-        // hydrateOrder replaces the cart with pending DB lines; keep the
-        // unsent lines and header edits that were restored from the draft.
-        setCart(restoredCart);
-        setCustomerName(restoredCustomerName);
-        setPartySize(restoredPartySize);
-        setServiceChargePct(restoredServiceChargePct);
-      });
+      const storeId = getActiveStoreId();
+      if (storeId) {
+        void getOrder(storeId, restoredOrderId).then((data) => {
+          if (!data) return;
+          hydrateOrder(data, restoredPartySize);
+          // hydrateOrder replaces the cart with pending DB lines; keep the
+          // unsent lines and header edits that were restored from the draft.
+          setCart(restoredCart);
+          setCustomerName(restoredCustomerName);
+          setPartySize(restoredPartySize);
+          setServiceChargePct(restoredServiceChargePct);
+        });
+      }
     }
   }, [locationId]);
 
@@ -224,17 +252,15 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     setOrderType("dine_in");
     setCustomerName("");
     setServiceChargePct(0);
-    const { data: existingOrder } = await supabase
-      .from("restaurant_orders")
-      .select("*, restaurant_order_items(*)")
-      .eq("table_id", table.id)
-      .in("status", ["open", "sent", "preparing", "ready", "served"])
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+
+    const storeId = getActiveStoreId();
+    const orders = storeId ? await listOpenOrders(storeId, locationId) : [];
+    const existingOrder = orders
+      .filter((o) => o.table_id === table.id)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
 
     if (existingOrder) {
-      hydrateOrder(existingOrder as RestaurantOrder & { restaurant_order_items?: OrderItem[] }, table.seats);
+      hydrateOrder(existingOrder, table.seats);
     } else {
       setActiveOrder(null);
       setSentItems([]);
@@ -245,15 +271,12 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   };
 
   const openServiceOrder = async (orderId: string, type: ServiceOrderType) => {
-    const { data: existingOrder, error: orderErr } = await supabase
-      .from("restaurant_orders")
-      .select("*, restaurant_order_items(*)")
-      .eq("id", orderId)
-      .maybeSingle();
-    if (orderErr || !existingOrder) { toasts.error(orderErr?.message ?? "Could not open order"); return; }
+    const storeId = getActiveStoreId();
+    const existingOrder = storeId ? await getOrder(storeId, orderId) : null;
+    if (!existingOrder) { toasts.error("Could not open order"); return; }
     setActiveTable(null);
     setOrderType(type);
-    hydrateOrder(existingOrder as RestaurantOrder & { restaurant_order_items?: OrderItem[] }, 1);
+    hydrateOrder(existingOrder, 1);
     setScreen("order");
   };
 
@@ -340,59 +363,64 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   const setNotes = (id: string, oldNotes: string, newNotes: string) => setCart((c) => c.map((l) => (l.item.id === id && l.notes === oldNotes) ? { ...l, notes: newNotes } : l));
   const clearCart = () => setCart([]);
 
-  const generateOrderNumber = async (): Promise<string> => {
-    const today = new Date();
-    const prefix = `ORD-${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, "0")}${String(today.getDate()).padStart(2, "0")}`;
-    const { count } = await supabase.from("restaurant_orders").select("*", { count: "exact", head: true }).like("order_number", `${prefix}%`);
-    return `${prefix}-${String((count ?? 0) + 1).padStart(3, "0")}`;
-  };
-
   const saveOrder = async (status: "open" | "sent" | "served"): Promise<RestaurantOrder | null> => {
     if (!activeTable && !activeOrder && orderType === "dine_in") return null;
-    const orderNumber = activeOrder?.order_number ?? await generateOrderNumber();
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return null; }
+
     const tableId = activeTable?.id ?? activeOrder?.table_id ?? null;
     // Non-table orders use table_number ("Takeaway" / "Delivery") as their
     // service type. This keeps them compatible with the existing order schema.
     const storedServiceLabel = orderType === "dine_in" ? null : SERVICE_ORDER_LABEL[orderType];
     const tableNumber = activeTable?.table_number ?? activeOrder?.table_number ?? storedServiceLabel;
     const locId = locationId && locationId !== "all" ? locationId : null;
-    const orderPayload = {
-      order_number: orderNumber,
-      table_id: tableId,
-      table_number: tableNumber,
-      status,
-      party_size: orderType === "dine_in" ? partySize : 1,
-      server_name: orderType === "dine_in" ? (activeOrder?.server_name ?? null) : (customerName.trim() || null),
-      subtotal: Number(totals.gross.toFixed(2)),
-      tax: Number(totals.tax.toFixed(2)),
-      service_charge: Number(totals.serviceCharge.toFixed(2)),
-      total: Number(totals.total.toFixed(2)),
-      location_id: locId,
-    };
-    let orderId: string;
-    if (activeOrder) {
-      const { error: updErr } = await supabase.from("restaurant_orders").update({ ...orderPayload, updated_at: new Date().toISOString() }).eq("id", activeOrder.id);
-      if (updErr) { toasts.error(updErr.message); return null; }
-      orderId = activeOrder.id;
-      await supabase.from("restaurant_order_items").delete().eq("order_id", orderId).eq("status", "pending");
-    } else {
-      const { data: inserted, error: insErr } = await supabase.from("restaurant_orders").insert(orderPayload).select("id").maybeSingle();
-      if (insErr || !inserted) { toasts.error(insErr?.message ?? "Failed to create order"); return null; }
-      orderId = (inserted as { id: string }).id;
+
+    const newItems = cart.map((line) => ({
+      product_id: line.item.id,
+      product_name: line.item.name,
+      plu: line.item.plu,
+      quantity: line.qty,
+      unit_price: Number(Number(line.item.price).toFixed(2)),
+      line_total: Number(lineNet(Number(line.item.price), line.qty).toFixed(2)),
+      vat_cat: line.item.vat_cat,
+      course: line.course,
+      notes: line.notes || null,
+      status: "pending" as const,
+    }));
+
+    try {
+      // Local-first: the ticket is stored in IndexedDB and queued for sync, so
+      // sending an order to the kitchen works with the network down.
+      const saved = await saveLocalOrder(
+        storeId,
+        {
+          id: activeOrder?.id ?? null,
+          order_number: activeOrder?.order_number,
+          table_id: tableId,
+          table_number: tableNumber,
+          status,
+          party_size: orderType === "dine_in" ? partySize : 1,
+          server_name: orderType === "dine_in" ? (activeOrder?.server_name ?? null) : (customerName.trim() || null),
+          subtotal: Number(totals.gross.toFixed(2)),
+          tax: Number(totals.tax.toFixed(2)),
+          service_charge: Number(totals.serviceCharge.toFixed(2)),
+          total: Number(totals.total.toFixed(2)),
+          location_id: locId,
+          invoice_id: activeOrder?.invoice_id ?? null,
+        },
+        newItems,
+        { replacePending: true },
+      );
+
+      if (tableId && (status === "sent" || status === "served")) {
+        await setTableStatus(storeId, tableId, "occupied");
+      }
+
+      return saved;
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to save order");
+      return null;
     }
-    if (cart.length > 0) {
-      const items = cart.map((l) => ({ order_id: orderId, product_id: l.item.id, product_name: l.item.name, plu: l.item.plu, quantity: l.qty, unit_price: Number(Number(l.item.price).toFixed(2)), line_total: Number(lineNet(Number(l.item.price), l.qty).toFixed(2)), vat_cat: l.item.vat_cat, course: l.course, notes: l.notes || null, status: "pending" }));
-      const { error: itemErr } = await supabase.from("restaurant_order_items").insert(items);
-      if (itemErr) { toasts.error(itemErr.message); return null; }
-    }
-    if (tableId && (status === "sent" || status === "served")) { await supabase.from("restaurant_tables").update({ status: "occupied", updated_at: new Date().toISOString() }).eq("id", tableId); }
-    const { data: fullOrder } = await supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").eq("id", orderId).maybeSingle();
-    if (!fullOrder) return null;
-    // PostgREST returns the embedded relation as `restaurant_order_items`, but
-    // the rest of this view (and the ZRA invoice builder) consumes `items`.
-    // Normalise it here so a freshly saved order has its lines available.
-    const raw = fullOrder as RestaurantOrder & { restaurant_order_items?: OrderItem[] };
-    return { ...raw, items: raw.restaurant_order_items ?? [] };
   };
 
   const sendToKitchen = async () => {
@@ -400,69 +428,54 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     setSendingToKitchen(true);
     const order = await saveOrder("sent");
     setSendingToKitchen(false);
-    if (order) {
-      setActiveOrder(order);
-      const items = order.items ?? [];
-      setSentItems(items.filter((i) => i.status !== "pending"));
-      toasts.success(`Order ${order.order_number} sent to kitchen`);
-      const pendingIds = items.filter((i) => i.status === "pending").map((i) => i.id);
-      if (pendingIds.length > 0) { await supabase.from("restaurant_order_items").update({ status: "preparing", updated_at: new Date().toISOString() }).in("id", pendingIds); }
-      setCart([]);
-      setSentItems(items.map((i) => i.status === "pending" ? { ...i, status: "preparing" } : i));
+    if (!order) return;
+
+    const storeId = getActiveStoreId();
+    const items = order.items ?? [];
+    const pendingIds = items.filter((i) => i.status === "pending").map((i) => i.id);
+    if (storeId && pendingIds.length > 0) {
+      try {
+        await setItemsStatus(storeId, pendingIds, "preparing");
+      } catch {
+        /* the outbox retries the status change */
+      }
     }
+    setActiveOrder(order);
+    setSentItems(items.map((i) => (i.status === "pending" ? { ...i, status: "preparing" as const } : i)));
+    toasts.success(`Order ${order.order_number} sent to kitchen`);
+    setCart([]);
   };
 
   const completeSale = async (paymentMethod: string, _tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }) => {
     if (!activeOrder && cart.length === 0) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     const order = await saveOrder("served");
     if (!order) return;
-    const localid = genLocalId();
+
     const allItems = order.items ?? [];
     const taxable = allItems.reduce((s, l) => s + lineTaxable(Number(l.unit_price), l.quantity, l.vat_cat), 0);
     const tax = allItems.reduce((s, l) => s + lineTax(Number(l.unit_price), l.quantity, l.vat_cat), 0);
     const lines: InvoiceLine[] = allItems.map((l) => ({ plu: l.plu, qty: l.quantity, description: l.product_name, lineTotal: Number(l.line_total), discountPercent: 0, recommendedRetail: Number(l.unit_price), newQty: 0 }));
-    const tpin = (await getTpin()) ?? "";
-    const { data: cfg } = await supabase.from("zra_public_config").select("tpin, branch_id, environment, zra_enabled").order("created_at", { ascending: false }).limit(1).maybeSingle();
-    const config = cfg as { tpin?: string; branch_id?: string; environment?: string; zra_enabled?: boolean } | null;
-    const zraEnabled = config?.zra_enabled === true;
-    const tpinVal = zraEnabled ? (tpin || config?.tpin || "") : "";
-    const branchId = zraEnabled ? (config?.branch_id || "") : "";
-    const sandbox = zraEnabled && config?.environment === "sandbox";
-    const isMobileMoney = paymentMethod === "mobile_money" && !!mmRef;
-    const paymentTypeCode = paymentMethod === "mobile_money" ? "06" : paymentMethod === "card" ? "05" : "01";
-    // Do not let the ZRA retry job fiscalise an invoice before the customer
-    // has actually paid. Mobile-money sales start in payment_pending.
-    const { data: saleRows, error: insErr } = await supabase.rpc("record_sale", {
-      p_invoice: {
-        localid, tpin: tpinVal, user_name: cashierName, lines, refund: false, processed: false,
-        sale_status: isMobileMoney ? "payment_pending" : zraEnabled ? "pending" : "not_required",
-        kind: "NORMAL", sales_type: "N",
-        tot_item_cnt: allItems.reduce((s, l) => s + l.quantity, 0),
-        tot_taxbl_amt: Number(taxable.toFixed(2)),
-        tot_tax_amt: Number(tax.toFixed(2)),
-        tot_amt: Number(order.total),
-        location_id: order.location_id ?? null,
-      },
-      p_decrement_stock: false,
-    });
-    const inserted = Array.isArray(saleRows) ? saleRows[0] : saleRows;
-    if (insErr || !inserted) { toasts.error(`Failed to record sale: ${insErr?.message ?? "unknown"}`); return; }
-    const invoiceId = (inserted as { invoice_id: string }).invoice_id;
-    let localRcptNo = (inserted as { rcpt_no: number | null }).rcpt_no ?? null;
-    const { error: linkErr } = await supabase.from("restaurant_orders").update({ invoice_id: invoiceId, updated_at: new Date().toISOString() }).eq("id", order.id);
-    if (linkErr) toasts.error(`Sale recorded, but order link failed: ${linkErr.message}`);
 
-    // Keep the order and table in service until payment is confirmed. The
-    // previous flow marked both paid/cleaning before the USSD prompt was
-    // approved, so a cancelled payment left a table that could not be retried.
-    if (isMobileMoney) {
+    // ZRA mode comes from the cached settings so settling a bill works offline.
+    const zraEnabled = zraSettings.enabled;
+    const tpinVal = zraEnabled ? zraSettings.tpin : "";
+    const branchId = zraEnabled ? zraSettings.branchId : "";
+    const sandbox = zraEnabled && zraSettings.environment === "sandbox";
+    const paymentTypeCode = paymentMethod === "mobile_money" ? "06" : paymentMethod === "card" ? "05" : "01";
+    const isMobileMoney = paymentMethod === "mobile_money" && !!mmRef;
+
+    // Mobile-money confirmation is a live provider call, so it needs a link.
+    if (isMobileMoney && mmRef) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        toasts.error("Mobile money needs a connection. Use cash or card, or reconnect and try again.");
+        return;
+      }
       if (mmRef.manual) {
         toasts.info("Waiting for cashier to confirm manual payment…");
         const outcome = await waitForManualConfirmation(mmRef.reference);
         if (outcome !== "success") {
-          await supabase.from("zra_invoices").update({ sale_status: "payment_pending" }).eq("id", invoiceId);
-          await supabase.from("restaurant_orders").update({ status: "served", updated_at: new Date().toISOString() }).eq("id", order.id);
-          if (order.table_id) { await supabase.from("restaurant_tables").update({ status: "occupied", updated_at: new Date().toISOString() }).eq("id", order.table_id); }
           setCheckoutOpen(false);
           loadTables();
           if (outcome === "timeout") toasts.error("Payment not confirmed yet. Order left open — verify the provider before retrying.");
@@ -473,9 +486,6 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
         toasts.info("Waiting for customer to confirm on their phone…");
         const outcome = await waitForMmConfirmation(mmRef.reference);
         if (outcome !== "success") {
-          await supabase.from("zra_invoices").update({ sale_status: "payment_pending" }).eq("id", invoiceId);
-          await supabase.from("restaurant_orders").update({ status: "served", updated_at: new Date().toISOString() }).eq("id", order.id);
-          if (order.table_id) { await supabase.from("restaurant_tables").update({ status: "occupied", updated_at: new Date().toISOString() }).eq("id", order.table_id); }
           setCheckoutOpen(false);
           loadTables();
           if (outcome === "timeout") toasts.error("Payment not confirmed yet. Order left open — verify the provider before retrying.");
@@ -483,61 +493,120 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
           return;
         }
       }
-      // Payment is confirmed. Make the invoice eligible for ZRA retry, or
-      // finalise it locally when ZRA compliance is off.
-      if (zraEnabled) {
-        await supabase.from("zra_invoices").update({ sale_status: "pending" }).eq("id", invoiceId);
-      } else {
-        const { data: localSale } = await supabase
-          .from("zra_invoices")
-          .update({ sale_status: "not_required" })
-          .eq("id", invoiceId)
-          .select("rcpt_no")
-          .maybeSingle();
-        localRcptNo = (localSale as { rcpt_no?: number | null } | null)?.rcpt_no ?? localRcptNo;
+    }
+
+    // Local-first settlement: the bill is stored on this device and queued for
+    // sync, so a waiter can close a table with the network down. Menu sales do
+    // not move the stock ledger, so no stock-movement ops are queued.
+    const result = await createSale({
+      storeId,
+      cashierName,
+      lines: allItems.map((l) => ({
+        productId: l.product_id,
+        plu: l.plu,
+        name: l.product_name,
+        qty: l.quantity,
+        unitPrice: Number(l.unit_price),
+        vatCat: l.vat_cat,
+        lineTotal: Number(l.line_total),
+      })),
+      totals: { gross: Number(order.total), taxable, tax },
+      paymentMethod: (isMobileMoney ? "mobile_money" : paymentMethod === "card" ? "card" : "cash") as PaymentMethod,
+      tendered: _tendered,
+      zraEnabled,
+      locationId: order.location_id ?? null,
+      note: `Order ${order.order_number}`,
+      trackStock: false,
+    });
+
+    await linkOrderInvoice(storeId, order.id, result.invoice.id);
+
+    let mapped: Partial<ZraInvoice> = {};
+    let fiscalOk = false;
+    let fiscalised = false;
+    let fiscalError: string | undefined;
+    let synced = false;
+
+    if (!result.offline) {
+      // Never let the network hold the waiter hostage: the bill is already
+      // stored locally, so give the push a short window and let the background
+      // sync engine finish (and fiscalise) afterwards.
+      try {
+        await Promise.race([
+          flushOutbox(storeId),
+          new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+        ]);
+      } catch {
+        /* the engine retries in the background */
+      }
+      const row = await db.invoices.get(result.invoice.id);
+      synced = row?.sync_state === "synced";
+
+      if (zraEnabled && synced) {
+        const fiscal = await fiscaliseInvoice({ localid: result.invoice.localid, user: cashierName, lines, payment_type_code: paymentTypeCode });
+        fiscalOk = fiscal.ok;
+        fiscalError = fiscal.error;
+        mapped = mapFiscalResponse(fiscal.data);
+        const saleStatus = fiscal.ok ? (mapped.sale_status ?? "fiscalised") : "pending";
+        fiscalised = saleStatus === "fiscalised";
+        if (fiscal.ok) {
+          await supabase.from("zra_invoices").update({ ...mapped, sale_status: saleStatus }).eq("id", result.invoice.id);
+          await db.invoices.update(result.invoice.id, { ...mapped, sale_status: saleStatus } as never);
+        }
       }
     }
 
-    const { error: paidErr } = await supabase.from("restaurant_orders").update({ status: "paid", updated_at: new Date().toISOString() }).eq("id", order.id);
-    if (paidErr) toasts.error(`Payment received, but order could not be closed: ${paidErr.message}`);
-    // A paid order is finished for the kitchen too. This matters for quick
-    // counter sales, where items are created as "pending" and never sent.
-    const { error: itemCloseErr } = await supabase.from("restaurant_order_items")
-      .update({ status: "served", updated_at: new Date().toISOString() })
-      .eq("order_id", order.id)
-      .neq("status", "cancelled");
-    if (itemCloseErr) toasts.error(`Payment received, but order items could not be closed: ${itemCloseErr.message}`);
-    if (order.table_id) {
-      const { error: tableErr } = await supabase.from("restaurant_tables").update({ status: "cleaning", updated_at: new Date().toISOString() }).eq("id", order.table_id);
-      if (tableErr) toasts.error(`Payment received, but ${spaceLabel} could not be released: ${tableErr.message}`);
-    }
-
-    let mapped: Partial<ZraInvoice> = {};
-    let fiscalStatus = "not_required";
-    let fiscalised = false;
-    let fiscalOk = false;
-    let fiscalError: string | undefined;
-
-    if (zraEnabled) {
-      const result = await fiscaliseInvoice({ localid, user: cashierName, lines, payment_type_code: paymentTypeCode });
-      fiscalOk = result.ok;
-      fiscalError = result.error;
-      mapped = mapFiscalResponse(result.data);
-      fiscalStatus = result.ok ? (mapped.sale_status ?? "fiscalised") : "failed";
-      fiscalised = fiscalStatus === "fiscalised";
-      await supabase.from("zra_invoices").update({ ...mapped, sale_status: fiscalStatus }).eq("id", invoiceId);
-    } else {
-      await supabase.from("zra_invoices").update({ sale_status: "not_required" }).eq("id", invoiceId);
-    }
+    // Close the ticket locally: order paid, every line served, table released.
+    await setOrderStatus(storeId, order.id, "paid");
+    await closeOrderItems(storeId, order.id);
+    if (order.table_id) await setTableStatus(storeId, order.table_id, "cleaning");
 
     setCheckoutOpen(false);
-    if (!zraEnabled) toasts.success("Order completed. Receipt issued locally (ZRA compliance off).");
+    if (result.offline || !synced) toasts.success(`Order ${order.order_number} settled on this device — it will sync automatically.`);
+    else if (!zraEnabled) toasts.success("Order completed. Receipt issued locally (ZRA compliance off).");
     else if (fiscalised) toasts.success("Order completed and fiscalised with ZRA");
     else if (fiscalOk) toasts.info("Order completed. ZRA fiscal receipt is still pending.");
-    else toasts.error(`Sale recorded, ZRA pending: ${fiscalError ?? "unknown"}`);
-    setReceipt({ invoiceId, lines: allItems.map((l) => ({ description: l.product_name, qty: l.quantity, unitPrice: Number(l.unit_price), lineTotal: Number(l.line_total), vat: l.vat_cat as MenuItem["vat_cat"] })), subtotal: Number(order.subtotal), taxable: Number(taxable.toFixed(2)), tax: Number(tax.toFixed(2)), total: Number(order.total), paymentMethod, tendered: paymentMethod === "cash" ? _tendered : 0, change: paymentMethod === "cash" ? Math.max(0, _tendered - order.total) : 0, tpin: tpinVal, rcptNo: zraEnabled ? mapped.rcpt_no ?? null : localRcptNo, sdcId: mapped.sdc_id ?? null, mrcNo: mapped.mrc_no ?? null, intrlData: mapped.intrl_data ?? null, rcptSign: mapped.rcpt_sign ?? null, resultDt: mapped.result_dt ?? null, fiscalised, zraEnabled, createdAt: new Date().toISOString(), receiptUrl: mapped.receipt_url ?? (mapped.rcpt_sign && tpinVal && branchId ? buildZraReceiptUrl(tpinVal, branchId, mapped.rcpt_sign, sandbox) : null), serialNumber: mapped.serial_number ?? null, salesTaxSummary: Array.isArray(mapped.sales_tax_summary) ? (mapped.sales_tax_summary as TaxSummaryEntry[]) : null, saleNumber: mapped.sale_number ?? null, brandName: isHospitality ? "LUSAKA HOSPITALITY" : "LUSAKA RESTAURANT", footerText: isHospitality ? "Thank you for staying with us!" : "Thank you for dining with us!", cashierName });
+    else toasts.error(`Order settled, ZRA pending: ${fiscalError ?? "will retry automatically"}`);
+
+    setReceipt({
+      invoiceId: result.invoice.id,
+      lines: allItems.map((l) => ({
+        description: l.product_name,
+        qty: l.quantity,
+        unitPrice: Number(l.unit_price),
+        lineTotal: Number(l.line_total),
+        vat: l.vat_cat,
+      })),
+      subtotal: Number(order.subtotal),
+      taxable: Number(taxable.toFixed(2)),
+      tax: Number(tax.toFixed(2)),
+      total: Number(order.total),
+      paymentMethod,
+      tendered: paymentMethod === "cash" ? _tendered : 0,
+      change: paymentMethod === "cash" ? Math.max(0, _tendered - Number(order.total)) : 0,
+      tpin: tpinVal,
+      rcptNo: zraEnabled ? mapped.rcpt_no ?? null : null,
+      localReceiptNo: zraEnabled ? null : result.localReceiptNo,
+      sdcId: mapped.sdc_id ?? null,
+      mrcNo: mapped.mrc_no ?? null,
+      intrlData: mapped.intrl_data ?? null,
+      rcptSign: mapped.rcpt_sign ?? null,
+      resultDt: mapped.result_dt ?? null,
+      fiscalised,
+      zraEnabled,
+      createdAt: new Date().toISOString(),
+      receiptUrl: mapped.receipt_url ?? (mapped.rcpt_sign && tpinVal && branchId ? buildZraReceiptUrl(tpinVal, branchId, mapped.rcpt_sign, sandbox) : null),
+      serialNumber: mapped.serial_number ?? null,
+      salesTaxSummary: Array.isArray(mapped.sales_tax_summary) ? (mapped.sales_tax_summary as TaxSummaryEntry[]) : null,
+      saleNumber: mapped.sale_number ?? null,
+      brandName: isHospitality ? "LUSAKA HOSPITALITY" : "LUSAKA RESTAURANT",
+      footerText: isHospitality ? "Thank you for staying with us!" : "Thank you for dining with us!",
+      cashierName,
+      syncPending: !synced,
+    });
+
     resetOrderState(); setScreen("tables"); loadTables(); reload();
-    if (zraEnabled && fiscalOk) { fetchSaleDetailsForReceipt(invoiceId, tpinVal, branchId, sandbox); }
+    if (zraEnabled && fiscalOk) { fetchSaleDetailsForReceipt(result.invoice.id, tpinVal, branchId, sandbox); }
   };
 
   const fetchSaleDetailsForReceipt = async (invoiceId: string, tpin: string, branchId: string, sandbox: boolean) => {
@@ -1063,10 +1132,6 @@ const ITEM_STATUS_BADGE: Record<string, string> = {
   cancelled: "bg-error-100 text-error-700",
 };
 
-async function getTpin(): Promise<string | null> {
-  const { data } = await supabase.from("zra_public_config").select("tpin").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  return (data as { tpin?: string } | null)?.tpin ?? null;
-}
 
 type PaymentWaitOutcome = "success" | "failed" | "timeout";
 

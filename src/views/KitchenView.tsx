@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { supabase } from "../lib/supabase";
-import type { OrderItem, RestaurantOrder, OrderCourse } from "../lib/types";
+import type { OrderItem, RestaurantOrder, OrderCourse, OrderStatus } from "../lib/types";
+import { getActiveStoreId } from "../lib/activeStore";
+import {
+  listOrders,
+  setItemStatus,
+  setItemsStatus,
+  setOrderStatus,
+  syncOrderStatusFromItems,
+} from "../lib/repo/orders";
 import { formatMoney } from "../lib/money";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
@@ -40,24 +47,27 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
-    let q = supabase.from("restaurant_orders").select("*, restaurant_order_items(*)").order("created_at", { ascending: true });
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    if (filter === "active") q = q.in("status", ["sent", "preparing"]);
-    else if (filter === "ready") q = q.in("status", ["ready"]);
-    else q = q.in("status", ["sent", "preparing", "ready", "served"]);
-    const { data, error } = await q;
-    if (error) { toasts.error(error.message); }
-    else {
-      const sorted = ((data as (RestaurantOrder & { restaurant_order_items?: OrderItem[] })[]) ?? [])
-        .map((o) => ({ ...o, items: o.restaurant_order_items ?? [] }))
-        .sort((a, b) => {
-          const aReady = a.items.every((i) => i.status === "ready" || i.status === "served" || i.status === "cancelled");
-          const bReady = b.items.every((i) => i.status === "ready" || i.status === "served" || i.status === "cancelled");
-          if (aReady && !bReady) return -1;
-          if (!aReady && bReady) return 1;
-          return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-        });
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setTickets([]);
+      if (showSpinner) setLoading(false);
+      return;
+    }
+    try {
+      // Read straight from IndexedDB so the kitchen keeps working with the
+      // network down; the sync engine refreshes this table in the background.
+      const statuses: OrderStatus[] =
+        filter === "active" ? ["sent", "preparing"] : filter === "ready" ? ["ready"] : ["sent", "preparing", "ready", "served"];
+      const sorted = (await listOrders(storeId, { locationId, statuses })).sort((a, b) => {
+        const aReady = a.items.every((i) => i.status === "ready" || i.status === "served" || i.status === "cancelled");
+        const bReady = b.items.every((i) => i.status === "ready" || i.status === "served" || i.status === "cancelled");
+        if (aReady && !bReady) return -1;
+        if (!aReady && bReady) return 1;
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      });
       setTickets(sorted);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not load tickets");
     }
     if (showSpinner) setLoading(false);
   }, [locationId, filter, toasts.error]);
@@ -94,22 +104,17 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
   };
 
   const updateItemStatus = async (item: OrderItem, status: OrderItem["status"]) => {
-    const { error } = await supabase.from("restaurant_order_items").update({ status, updated_at: new Date().toISOString() }).eq("id", item.id);
-    if (error) { toasts.error(error.message); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     const ticket = tickets.find((t) => t.id === item.order_id);
-    if (ticket) {
-      const allDone = ticket.items.every((i) => i.id === item.id ? status : (i.status === "ready" || i.status === "served" || i.status === "cancelled"));
-      if (allDone && status === "ready") { await supabase.from("restaurant_orders").update({ status: "ready", updated_at: new Date().toISOString() }).eq("id", item.order_id); toasts.success(`Order ${ticket.order_number} ready for pickup`); }
-      else if (status === "preparing") { await supabase.from("restaurant_orders").update({ status: "preparing", updated_at: new Date().toISOString() }).eq("id", item.order_id); }
-      else if (status === "served") {
-        // Serving the last active item should close the ticket even when staff
-        // serve items one at a time instead of using "Mark all served".
-        const remaining = ticket.items.filter((i) => i.id !== item.id && i.status !== "served" && i.status !== "cancelled");
-        if (remaining.length === 0) {
-          await supabase.from("restaurant_orders").update({ status: "served", updated_at: new Date().toISOString() }).eq("id", item.order_id);
-          toasts.success(`Order ${ticket.order_number} served`);
-        }
-      }
+    try {
+      await setItemStatus(storeId, item.id, status);
+      const next = await syncOrderStatusFromItems(storeId, item.order_id);
+      if (ticket && next === "ready") toasts.success(`Order ${ticket.order_number} ready for pickup`);
+      else if (ticket && next === "served" && status === "served") toasts.success(`Order ${ticket.order_number} served`);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not update item");
+      return;
     }
     load();
   };
@@ -120,23 +125,33 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
     // selected, and could close the whole ticket prematurely.
     const activeItems = ticket.items.filter((i) => (i.status === "pending" || i.status === "preparing") && stationMatches(i));
     if (activeItems.length === 0) return;
-    const { error } = await supabase.from("restaurant_order_items").update({ status: "ready", updated_at: new Date().toISOString() }).in("id", activeItems.map((i) => i.id));
-    if (error) { toasts.error(error.message); return; }
-    const updatedIds = new Set(activeItems.map((i) => i.id));
-    const remaining = ticket.items.filter((i) => i.status !== "served" && i.status !== "cancelled" && !updatedIds.has(i.id));
-    const allDone = remaining.every((i) => i.status === "ready");
-    await supabase.from("restaurant_orders").update({ status: allDone ? "ready" : "preparing", updated_at: new Date().toISOString() }).eq("id", ticket.id);
-    if (allDone) toasts.success(`Order ${ticket.order_number} ready for pickup`);
-    else toasts.success(`${stationFilter === "all" ? "Items" : `${stationFilter} items`} ready on ${ticket.order_number}`);
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
+    try {
+      await setItemsStatus(storeId, activeItems.map((i) => i.id), "ready");
+      const next = await syncOrderStatusFromItems(storeId, ticket.id);
+      if (next === "ready") toasts.success(`Order ${ticket.order_number} ready for pickup`);
+      else toasts.success(`${stationFilter === "all" ? "Items" : `${stationFilter} items`} ready on ${ticket.order_number}`);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not update ticket");
+      return;
+    }
     load();
   };
 
   const updateAllServed = async (ticket: KitchenTicket) => {
     const readyItems = ticket.items.filter((i) => i.status === "ready");
     if (readyItems.length === 0) return;
-    await supabase.from("restaurant_order_items").update({ status: "served", updated_at: new Date().toISOString() }).in("id", readyItems.map((i) => i.id));
-    await supabase.from("restaurant_orders").update({ status: "served", updated_at: new Date().toISOString() }).eq("id", ticket.id);
-    toasts.success(`Order ${ticket.order_number} served`);
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
+    try {
+      await setItemsStatus(storeId, readyItems.map((i) => i.id), "served");
+      await setOrderStatus(storeId, ticket.id, "served");
+      toasts.success(`Order ${ticket.order_number} served`);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not close ticket");
+      return;
+    }
     load();
   };
 

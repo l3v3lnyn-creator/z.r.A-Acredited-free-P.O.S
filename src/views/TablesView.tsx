@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase } from "../lib/supabase";
 import type { RestaurantTable, TableStatus } from "../lib/types";
+import { getActiveStoreId } from "../lib/activeStore";
+import { deleteTable, listOpenOrders, listTables, saveTable, setTableStatus } from "../lib/repo/orders";
 import { formatMoney } from "../lib/money";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
@@ -43,21 +44,29 @@ export function TablesView({ toasts }: { toasts: Toasts }) {
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
-    let q = supabase.from("restaurant_tables").select("*").order("table_number", { ascending: true });
-    if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
-    const { data, error } = await q;
-    if (error) toasts.error(error.message);
-    else {
-      const tlist = (data as RestaurantTable[]) ?? [];
-      setTables(tlist);
-      const { data: orders } = await supabase.from("restaurant_orders").select("id, order_number, table_id, total, created_at, status").in("status", ["open", "sent", "preparing", "ready", "served"]);
-      if (orders) {
-        const map: Record<string, TableOrderInfo> = {};
-        for (const o of orders as { order_number: string; table_id: string | null; total: number; created_at: string; status: string }[]) {
-          if (o.table_id) map[o.table_id] = { orderNumber: o.order_number, total: Number(o.total), status: o.status, createdAt: o.created_at };
-        }
-        setTableOrders(map);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setTables([]);
+      setTableOrders({});
+      setLoading(false);
+      return;
+    }
+    try {
+      setTables(await listTables(storeId, locationId));
+      const orders = await listOpenOrders(storeId, locationId);
+      const map: Record<string, TableOrderInfo> = {};
+      for (const order of orders) {
+        if (!order.table_id) continue;
+        map[order.table_id] = {
+          orderNumber: order.order_number,
+          total: Number(order.total),
+          status: order.status,
+          createdAt: order.created_at,
+        };
       }
+      setTableOrders(map);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not load the floor plan");
     }
     setLoading(false);
   }, [locationId, toasts.error]);
@@ -88,12 +97,18 @@ export function TablesView({ toasts }: { toasts: Toasts }) {
   }, [tables, tableOrders, statusFilter, query]);
 
   const updateStatus = async (table: RestaurantTable, status: TableStatus) => {
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     setBusyId(table.id);
-    const { error } = await supabase.from("restaurant_tables").update({ status, updated_at: new Date().toISOString() }).eq("id", table.id);
-    setBusyId(null);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`${spaceLabel} ${table.table_number} marked ${status}`);
-    load(false);
+    try {
+      await setTableStatus(storeId, table.id, status);
+      toasts.success(`${spaceLabel} ${table.table_number} marked ${status}`);
+      load(false);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : `Could not update the ${spaceLabel}`);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -266,16 +281,26 @@ function TableForm({ table, onClose, onSaved, toasts, locationId }: { table?: Re
 
   const submit = async () => {
     if (!tableNumber.trim()) { toasts.error(`${SpaceLabel} name is required`); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
     const locId = locationId && locationId !== "all" ? locationId : null;
-    const payload = { table_number: tableNumber.trim(), seats: Number(seats) || 4, section: section.trim() || null, status, location_id: table?.location_id ?? locId, updated_at: new Date().toISOString() };
-    let err;
-    if (table) ({ error: err } = await supabase.from("restaurant_tables").update(payload).eq("id", table.id));
-    else ({ error: err } = await supabase.from("restaurant_tables").insert(payload));
-    setSaving(false);
-    if (err) { toasts.error(err.message); return; }
-    toasts.success(`${SpaceLabel} ${table ? "updated" : "added"}`);
-    onSaved();
+    try {
+      await saveTable(storeId, {
+        id: table?.id,
+        table_number: tableNumber.trim(),
+        seats: Number(seats) || 4,
+        section: section.trim() || null,
+        status,
+        location_id: table?.location_id ?? locId,
+      });
+      toasts.success(`${SpaceLabel} ${table ? "updated" : "added"}`);
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : `Could not save the ${spaceLabel}`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -314,12 +339,18 @@ function DeleteTableConfirm({ table, toasts, onClose, onDeleted }: { table: Rest
   const SpaceLabel = isHospitality ? "Space" : "Table";
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     setBusy(true);
-    const { error } = await supabase.from("restaurant_tables").delete().eq("id", table.id);
-    setBusy(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`${SpaceLabel} ${table.table_number} deleted`);
-    onDeleted();
+    try {
+      await deleteTable(storeId, table.id);
+      toasts.success(`${SpaceLabel} ${table.table_number} deleted`);
+      onDeleted();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : `Could not delete the ${spaceLabel}`);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Modal open onClose={onClose} title={`Delete ${spaceLabel}`} size="sm">

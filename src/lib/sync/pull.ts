@@ -1,4 +1,4 @@
-import { db, type LocalInvoice } from "../db";
+import { db, type LocalInvoice, type LocalOrderItem, type LocalRestaurantOrder } from "../db";
 import { supabase } from "../supabase";
 import { sanitizeForWire } from "./wire";
 
@@ -132,7 +132,11 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         // A local edit that has not reached the server yet must win until the
         // outbox drains, otherwise a pull would silently undo it.
         if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
-        await db.restaurant_orders.put({ ...(existing ?? {}), ...(r as never), sync_state: "synced" });
+        await db.restaurant_orders.put({
+          ...(existing ?? {}),
+          ...(r as unknown as Partial<LocalRestaurantOrder>),
+          sync_state: "synced",
+        } as LocalRestaurantOrder);
       }
       return rows.length;
     case "restaurant_order_items":
@@ -144,7 +148,10 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         }
         const existing = await db.restaurant_order_items.get(r.id);
         if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
-        await db.restaurant_order_items.put({ ...(existing ?? {}), ...(r as never) });
+        await db.restaurant_order_items.put({
+          ...(existing ?? {}),
+          ...(r as unknown as Partial<LocalOrderItem>),
+        } as LocalOrderItem);
       }
       return rows.length;
     case "inventory_locations":

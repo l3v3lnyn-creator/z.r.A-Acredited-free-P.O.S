@@ -95,6 +95,9 @@ export async function setTableStatus(
 ): Promise<void> {
   const now = new Date().toISOString();
   await db.transaction("rw", db.restaurant_tables, db.outbox, async () => {
+    // The server upserts the whole row from the payload, so send the merged
+    // record. A partial payload would overwrite the table's name and seats.
+    const current = await db.restaurant_tables.get(tableId);
     await db.restaurant_tables.update(tableId, { status, updated_at: now });
     await enqueueOp(
       makeOp({
@@ -103,7 +106,7 @@ export async function setTableStatus(
         entity: "table",
         entityId: tableId,
         op: "update",
-        payload: { id: tableId, status },
+        payload: { ...(current ?? { id: tableId }), status, updated_at: now },
       }),
     );
   });
@@ -113,6 +116,7 @@ export async function setTableStatus(
 export async function deleteTable(storeId: string, tableId: string): Promise<void> {
   const now = new Date().toISOString();
   await db.transaction("rw", db.restaurant_tables, db.outbox, async () => {
+    const current = await db.restaurant_tables.get(tableId);
     await db.restaurant_tables.delete(tableId);
     await enqueueOp(
       makeOp({
@@ -122,7 +126,13 @@ export async function deleteTable(storeId: string, tableId: string): Promise<voi
         entityId: tableId,
         op: "update",
         // Soft-retire the row so other terminals stop showing it too.
-        payload: { id: tableId, is_active: false, status: "available", updated_at: now },
+        payload: {
+          ...(current ?? { id: tableId }),
+          id: tableId,
+          is_active: false,
+          status: "available",
+          updated_at: now,
+        },
       }),
     );
   });
