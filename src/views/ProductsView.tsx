@@ -9,6 +9,7 @@ import { useDepartments } from "../hooks/useDepartments";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { ListPageSkeleton } from "../components/Skeleton";
 import { registerItem } from "../lib/zra";
 import { handleImageError } from "../lib/images";
 import {
@@ -93,7 +94,7 @@ export function ProductsView({ toasts }: { toasts: Toasts }) {
     reload();
   };
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (loading) return <ListPageSkeleton rows={8} cols={6} />;
 
   return (
     <div className="flex h-full flex-col">

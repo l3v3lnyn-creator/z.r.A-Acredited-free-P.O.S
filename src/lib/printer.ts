@@ -511,10 +511,14 @@ export async function loadPrinterSettings(): Promise<PrinterSettings | null> {
   }
 
   try {
-    // Use a single query to get printer_settings for this store (there should be just one).
-    const { data: prRow } = await supabase.from("printer_settings").select("*").eq("store_id", storeId).limit(1).maybeSingle();
-    // Get the latest company logo URL for this store.
-    const { data: coRow } = await supabase.from("company_settings").select("*").eq("store_id", storeId).limit(1).maybeSingle();
+    // Fetch the newest printer and company rows in one round trip. Taking the
+    // latest row matters when a store was re-provisioned and older rows remain.
+    const [prRes, coRes] = await Promise.all([
+      supabase.from("printer_settings").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("company_settings").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    const prRow = prRes.data;
+    const coRow = coRes.data;
 
     const printer = (prRow as unknown as PrinterSettings) ?? null;
     const company = (coRow as unknown as CompanySettings) ?? null;

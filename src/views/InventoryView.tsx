@@ -21,6 +21,7 @@ function Search({ className = "" }: { className?: string }) { return <svg classN
 function X({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>; }
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { ListPageSkeleton } from "../components/Skeleton";
 import type { Toasts } from "../hooks/useToasts";
 
 type SubTab = "overview" | "all" | "lowstock" | "movements" | "transfers" | "orders" | "locations";
@@ -60,7 +61,7 @@ export function InventoryView({ toasts }: { toasts: Toasts }) {
   const inv = useInventory(locationId);
   const pos = usePurchaseOrders();
 
-  if (inv.loading && sub !== "orders") return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (inv.loading && sub !== "orders") return <ListPageSkeleton rows={8} cols={5} />;
 
   return (
     <div className="flex h-full flex-col">

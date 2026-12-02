@@ -5,6 +5,7 @@ import { formatMoney, formatDate } from "../lib/money";
 import { retryInvoice, retryAllFailed, registerCustomer, processRefund, reportStockMovement } from "../lib/zra";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { ListPageSkeleton } from "../components/Skeleton";
 import { Modal } from "../components/Modal";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -68,7 +69,7 @@ export function ComplianceView({ toasts }: { toasts: Toasts }) {
     load();
   }
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (loading) return <ListPageSkeleton rows={8} cols={6} />;
 
   return (
     <div className="flex h-full flex-col">

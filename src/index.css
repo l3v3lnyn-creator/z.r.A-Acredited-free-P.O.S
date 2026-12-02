@@ -26,6 +26,20 @@ body {
   ::selection { background: rgba(44, 138, 98, 0.2); color: #133e2f; }
 }
 
+/* ── Skeleton shimmer ── */
+@keyframes skeleton-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+:root .animate-pulse.rounded-lg {
+  background-image: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.45) 50%, transparent 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.8s ease-in-out infinite;
+}
+:root.dark .animate-pulse.rounded-lg {
+  background-image: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.08) 50%, transparent 100%);
+}
+
 /* ── Dark mode surface overrides ── */
 :root.dark body {
   background: #0f0e0c;

@@ -7,6 +7,7 @@ import { useActiveLocation } from "../hooks/useActiveLocation";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { PageSkeleton } from "../components/Skeleton";
 import { localInvoices, localProducts, localCashTransactions } from "../lib/repo/reports";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
@@ -104,7 +105,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
     })();
   }, [locationId, range, fromDate, toDate]);
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (loading) return <PageSkeleton />;
 
   return (
     <div className="flex h-full flex-col">

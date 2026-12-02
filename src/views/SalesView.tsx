@@ -8,6 +8,7 @@ import { printReceipt, type ReceiptPrintData } from "../lib/printer";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
+import { ListPageSkeleton } from "../components/Skeleton";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { usePrinterSettings } from "../hooks/usePrinterSettings";
 import { localInvoices } from "../lib/repo/reports";
@@ -95,7 +96,7 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
     credit: sales.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0).length,
   }), [sales]);
 
-  if (loading) return <div className="flex h-full items-center justify-center text-ink-400"><Spinner size={26} /></div>;
+  if (loading) return <ListPageSkeleton rows={8} cols={7} />;
 
   return (
     <div className="flex h-full flex-col">
