@@ -1,0 +1,2 @@
+[{"id":"97d79e10-580c-4968-a85c-943d45a4cc9a","name":"Back room","code":"BACK","address":null,"is_active":true,"created_at":"2026-11-28T04:25:53.089819+00:00","updated_at":"2026-11-28T04:25:53.089819+00:00","store_id":"54f24e3d-90ec-4443-9b57-a44073f17769","deleted_at":null}, 
+ {"id":"45c78ccb-f772-43b8-a81c-7cd42b8e7595","name":"Main Store","code":"MAIN","address":null,"is_active":true,"created_at":"2026-11-05T06:49:23.113884+00:00","updated_at":"2026-11-05T06:49:23.113884+00:00","store_id":"54f24e3d-90ec-4443-9b57-a44073f17769","deleted_at":null}]
