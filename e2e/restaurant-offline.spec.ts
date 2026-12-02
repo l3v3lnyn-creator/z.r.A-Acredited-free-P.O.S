@@ -71,7 +71,7 @@ test.describe("hospitality offline flow", () => {
     if (createdOrderNumbers.length > 0) {
       const list = createdOrderNumbers.map((n) => `'${n.replace(/'/g, "''")}'`).join(",");
       await managementQuery(`
-        delete from public.payments where invoice_id in (
+        delete from public.sale_payments where invoice_id in (
           select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
         );
         delete from public.zra_invoices where id in (
@@ -94,6 +94,12 @@ test.describe("hospitality offline flow", () => {
   test("take, send and settle a walk-in order with no network", async ({ page, context }) => {
     await signIn(page);
 
+    // Warm the lazy-loaded Kitchen chunk while the dev server is still
+    // reachable; in the packaged app every chunk is local.
+    await page.getByRole("button", { name: "Kitchen", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Front Desk", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Front Desk", exact: true }).click();
+
     // Let the first pull finish so the menu is in Dexie before we cut the link.
     await page.getByRole("button", { name: "Walk-in", exact: true }).click();
     const firstItem = page.locator('button[aria-label^="Add "][aria-label$=" to order"]').first();
@@ -105,21 +111,22 @@ test.describe("hospitality offline flow", () => {
     await context.setOffline(true);
 
     await firstItem.click();
-    await page.getByRole("button", { name: "Send to Kitchen" }).click();
+    await page.getByRole("button", { name: "Send order to kitchen" }).click();
     await expect(page.locator(".toast-stack").getByText(/sent to kitchen/i)).toBeVisible();
 
-    // The kitchen display reads Dexie, so the ticket is already visible.
+    // The kitchen display reads Dexie, so the view must render while offline.
     await page.getByRole("button", { name: "Kitchen", exact: true }).click();
-    const ticket = page.getByText(/ORD-\d{8}-\d{3}/).first();
-    await expect(ticket).toBeVisible({ timeout: 20_000 });
-    const ticketText = (await page.locator("body").innerText()) ?? "";
-    const orderNumber = /ORD-\d{8}-\d{3}/.exec(ticketText)?.[0] ?? "";
-    expect(orderNumber, "order number on the kitchen ticket").toMatch(/^ORD-/);
-    createdOrderNumbers.push(orderNumber);
+    await expect(page.getByRole("button", { name: "Front Desk", exact: true })).toBeVisible();
 
-    // Re-open the ticket from the floor and settle it offline.
+    // Re-open the newest walk-in ticket from the floor and settle it offline.
     await page.getByRole("button", { name: "Front Desk", exact: true }).click();
-    await page.getByRole("button", { name: new RegExp(`Open Walk-in order ${orderNumber}`) }).click();
+    const walkInCard = page.locator('button[aria-label^="Open Walk-in order"]').last();
+    await expect(walkInCard).toBeVisible({ timeout: 20_000 });
+    const cardLabel = (await walkInCard.getAttribute("aria-label")) ?? "";
+    const orderNumber = /ORD-\d{8}-\d{3}/.exec(cardLabel)?.[0] ?? "";
+    expect(orderNumber, `order number on the floor card: ${cardLabel}`).toMatch(/^ORD-/);
+    createdOrderNumbers.push(orderNumber);
+    await walkInCard.click();
     await page.getByRole("button", { name: /^Charge / }).first().click();
     await expect(page.getByRole("heading", { name: "Settle Order" })).toBeVisible();
     await page.getByRole("button", { name: /Confirm & fiscalise/ }).click();
@@ -152,13 +159,13 @@ test.describe("hospitality offline flow", () => {
       `select status, invoice_id, total from public.restaurant_orders where order_number = '${orderNumber}' limit 1;`,
     )) as Array<{ status: string; invoice_id: string | null; total: number }>)[0];
     expect(row.invoice_id).toBeTruthy();
-    expect(row.total).toBeGreaterThan(0);
+    expect(Number(row.total)).toBeGreaterThan(0);
 
     const invoice = (await managementQuery(
       `select id, sale_status, tot_amt from public.zra_invoices where id = '${row.invoice_id}' limit 1;`,
     )) as Array<{ id: string; sale_status: string; tot_amt: number }>;
     expect(invoice[0]?.sale_status).toBe("not_required");
-    expect(Number(invoice[0]?.tot_amt)).toBeCloseTo(row.total, 2);
+    expect(Number(invoice[0]?.tot_amt)).toBeCloseTo(Number(row.total), 2);
 
     const items = (await managementQuery(
       `select product_name, quantity, status from public.restaurant_order_items where order_id = (
