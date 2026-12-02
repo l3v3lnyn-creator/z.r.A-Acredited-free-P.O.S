@@ -352,6 +352,9 @@ export async function setOrderStatus(
 ): Promise<void> {
   const now = new Date().toISOString();
   await db.transaction("rw", db.restaurant_orders, db.outbox, async () => {
+    // The server upserts every column from the payload, so a partial payload
+    // would wipe the order's totals and table link. Send the merged record.
+    const current = await db.restaurant_orders.get(orderId);
     await db.restaurant_orders.update(orderId, { status, updated_at: now, sync_state: "pending" });
     await enqueueOp(
       makeOp({
@@ -360,7 +363,7 @@ export async function setOrderStatus(
         entity: "restaurant_order",
         entityId: orderId,
         op: "update",
-        payload: { id: orderId, status },
+        payload: { ...(current ?? { id: orderId }), status, updated_at: now },
       }),
     );
   });
@@ -374,6 +377,7 @@ export async function linkOrderInvoice(
 ): Promise<void> {
   const now = new Date().toISOString();
   await db.transaction("rw", db.restaurant_orders, db.outbox, async () => {
+    const current = await db.restaurant_orders.get(orderId);
     await db.restaurant_orders.update(orderId, { invoice_id: invoiceId, updated_at: now, sync_state: "pending" });
     await enqueueOp(
       makeOp({
@@ -382,7 +386,7 @@ export async function linkOrderInvoice(
         entity: "restaurant_order",
         entityId: orderId,
         op: "update",
-        payload: { id: orderId, invoice_id: invoiceId },
+        payload: { ...(current ?? { id: orderId }), invoice_id: invoiceId, updated_at: now },
       }),
     );
   });
@@ -406,20 +410,23 @@ export async function setItemsStatus(
 ): Promise<void> {
   if (itemIds.length === 0) return;
   const now = new Date().toISOString();
-  const ops = itemIds.map((id) =>
-    makeOp({
-      storeId,
-      deviceId: DEVICE(),
-      entity: "restaurant_order_item",
-      entityId: id,
-      op: "update",
-      payload: { id, status },
-    }),
-  );
+  const ops: OutboxOp[] = [];
 
   await db.transaction("rw", db.restaurant_order_items, db.outbox, async () => {
     for (const id of itemIds) {
+      // Server upserts all columns from the payload; keep the rest of the line.
+      const current = await db.restaurant_order_items.get(id);
       await db.restaurant_order_items.update(id, { status, updated_at: now });
+      ops.push(
+        makeOp({
+          storeId,
+          deviceId: DEVICE(),
+          entity: "restaurant_order_item",
+          entityId: id,
+          op: "update",
+          payload: { ...(current ?? { id }), status, updated_at: now },
+        }),
+      );
     }
     await enqueueOps(ops);
   });
