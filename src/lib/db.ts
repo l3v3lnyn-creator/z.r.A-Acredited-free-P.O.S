@@ -86,6 +86,39 @@ export interface LocalLocation extends InventoryLocation {
   store_id: string;
 }
 
+/** One user's "all locations" flag. Missing row means all (legacy default). */
+export interface LocalLocationAccessSetting {
+  id: string;
+  store_id: string;
+  user_id: string;
+  all_locations: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One explicit location assignment for a user. */
+export interface LocalLocationAccessRow {
+  id: string;
+  store_id: string;
+  user_id: string;
+  location_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Cached store member used by the Users screen while offline. */
+export interface LocalStoreUser {
+  id: string;
+  store_id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LocalMenuCategory extends MenuCategory {
   store_id: string;
 }
@@ -338,6 +371,9 @@ export class PosDatabase extends Dexie {
   purchase_orders!: Table<LocalPurchaseOrder, string>;
   purchase_order_items!: Table<LocalPurchaseOrderItem, string>;
   locations!: Table<LocalLocation, string>;
+  location_access_settings!: Table<LocalLocationAccessSetting, string>;
+  location_access!: Table<LocalLocationAccessRow, string>;
+  store_users!: Table<LocalStoreUser, string>;
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
   departments!: Table<LocalDepartment, string>;
@@ -411,6 +447,12 @@ export class PosDatabase extends Dexie {
     this.version(8).stores({
       purchase_orders: "id, store_id, status, created_at, updated_at",
       purchase_order_items: "id, store_id, purchase_order_id, product_id, updated_at",
+    });
+    // Per-user location access, cached so a cashier keeps the restriction offline.
+    this.version(9).stores({
+      location_access_settings: "id, store_id, user_id, [store_id+user_id]",
+      location_access: "id, store_id, user_id, location_id, [store_id+user_id]",
+      store_users: "id, store_id, user_id, email, [store_id+user_id]",
     });
   }
 }

@@ -185,6 +185,33 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
     case "inventory_locations":
       for (const r of rows) await db.locations.put(r as never);
       return rows.length;
+    case "location_access_settings":
+      for (const r of rows) {
+        const sid = String(r.store_id ?? "");
+        const userId = String(r.user_id ?? "");
+        if (!sid || !userId) continue;
+        if (await hasPendingWrite("location_access", userId)) continue;
+        // Local rows use a stable `${store}:${user}` id; drop them before
+        // storing the server UUID so the same rule cannot appear twice.
+        await db.location_access_settings
+          .where({ store_id: sid, user_id: userId })
+          .delete();
+        await db.location_access_settings.put(r as never);
+      }
+      return rows.length;
+    case "location_access":
+      for (const r of rows) {
+        const sid = String(r.store_id ?? "");
+        const userId = String(r.user_id ?? "");
+        const locationId = String(r.location_id ?? "");
+        if (!sid || !userId || !locationId) continue;
+        if (await hasPendingWrite("location_access", userId)) continue;
+        await db.location_access
+          .where({ store_id: sid, user_id: userId, location_id: locationId })
+          .delete();
+        await db.location_access.put(r as never);
+      }
+      return rows.length;
     case "stock_levels":
       for (const r of rows) {
         // Local stock edits travel as stock_movement ops; keep the locally

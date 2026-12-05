@@ -50,10 +50,8 @@ import { useAuth, type Role, type StoreSummary } from "./hooks/useAuth";
 import { Spinner } from "./components/Spinner";
 import { SyncStatus, OfflineBanner } from "./components/SyncStatus";
 import { useTheme } from "./hooks/useTheme";
-import { supabase } from "./lib/supabase";
 import { setActiveStoreId } from "./lib/activeStore";
 import { initSync } from "./lib/sync/engine";
-import type { InventoryLocation } from "./lib/types";
 
 type Tab = "register" | "products" | "inventory" | "tables" | "kitchen" | "sales" | "dashboard" | "management" | "compliance" | "users" | "settings";
 
@@ -192,7 +190,7 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
   }, [activeTab, tab, setTab]);
 
   return (
-    <ActiveLocationProvider>
+    <ActiveLocationProvider storeId={activeStoreId} userId={auth.user!.id} role={auth.user!.role}>
       <div className="flex h-[100dvh] flex-col">
         <Header
           tab={activeTab}
@@ -413,17 +411,11 @@ function StoreSwitcher({
 }
 
 function LocationSwitcher() {
-  const { locationId, setLocationId, locations, setLocations } = useActiveLocation();
+  const { locationId, setLocationId, locations, canViewAll, activeLocation } = useActiveLocation();
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (locations.length === 0) {
-      supabase.from("inventory_locations").select("*").eq("is_active", true).order("name", { ascending: true })
-        .then(({ data }) => { if (data) setLocations(data as InventoryLocation[]); });
-    }
-  }, [locations.length, setLocations]);
-
-  const active = locationId === "all" ? null : locations.find((l) => l.id === locationId) ?? null;
+  const active = locationId === "all" ? null : activeLocation;
+  const label = active ? active.name : canViewAll ? "All locations" : locations[0]?.name ?? "No locations";
 
   return (
     <div className="relative">
@@ -433,21 +425,28 @@ function LocationSwitcher() {
         className="flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-2.5 text-[11px] font-medium leading-none text-white/85 backdrop-blur-sm transition hover:border-white/25 hover:bg-white/15 hover:text-white"
       >
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-accent-300"><path d="M20 10c0 4.9-8 12-8 12s-8-7.1-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>
-        <span className="max-w-[96px] truncate sm:max-w-[130px] xl:max-w-[85px] 3xl:max-w-[150px]">{active ? active.name : "All locations"}</span>
+        <span className="max-w-[96px] truncate sm:max-w-[130px] xl:max-w-[85px] 3xl:max-w-[150px]">{label}</span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0 text-white/35"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
           <div className="absolute left-0 z-40 mt-2.5 w-56 overflow-hidden rounded-2xl border border-ink-200/70 bg-[#fffdf9] py-1.5 shadow-card-xl animate-pop">
-            <button
-              onClick={() => { setLocationId("all"); setOpen(false); }}
-              className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs transition hover:bg-ink-900/[0.045] ${locationId === "all" ? "font-bold text-brand-800" : "text-ink-600"}`}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
-              All locations
-            </button>
-            {locations.length > 0 && <div className="mx-3 my-1 border-t border-ink-100" />}
+            {canViewAll && (
+              <button
+                onClick={() => { setLocationId("all"); setOpen(false); }}
+                className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs transition hover:bg-ink-900/[0.045] ${locationId === "all" ? "font-bold text-brand-800" : "text-ink-600"}`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+                All locations
+              </button>
+            )}
+            {canViewAll && locations.length > 0 && <div className="mx-3 my-1 border-t border-ink-100" />}
+            {locations.length === 0 && (
+              <p className="px-4 py-2.5 text-[11px] leading-relaxed text-ink-500">
+                No locations assigned. Ask an admin to give this account access.
+              </p>
+            )}
             {locations.map((loc) => (
               <button
                 key={loc.id}

@@ -13,6 +13,14 @@ import {
   removeStoreUser,
   type StoreUser,
 } from "../lib/storeUsers";
+import { readLocationsFull, refreshLocations } from "../lib/repo/catalog";
+import {
+  readStoreLocationAccess,
+  refreshLocationAccess,
+  saveUserLocationAccess,
+  type UserLocationAccess,
+} from "../lib/locationAccess";
+import type { InventoryLocation } from "../lib/types";
 
 type UserRow = StoreUser;
 
@@ -44,6 +52,8 @@ async function authHeaders(extra?: Record<string, string>): Promise<Record<strin
 
 export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string }) {
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [locations, setLocations] = useState<InventoryLocation[]>([]);
+  const [accessByUser, setAccessByUser] = useState<Map<string, UserLocationAccess>>(new Map());
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
@@ -53,13 +63,39 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
     setLoading(true);
     try {
       const rows = await listStoreUsers(storeId);
+      const [cachedLocations, cachedAccess] = await Promise.all([
+        readLocationsFull(storeId),
+        readStoreLocationAccess(storeId),
+      ]);
       setUsers(rows);
+      setLocations(cachedLocations);
+      setAccessByUser(cachedAccess);
+
+      // Refresh in the background; the cached rows already rendered.
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        const [freshLocations] = await Promise.all([
+          refreshLocations(storeId),
+          refreshLocationAccess(storeId),
+        ]);
+        setLocations(freshLocations);
+        setAccessByUser(await readStoreLocationAccess(storeId));
+      }
     } catch (err) {
       toasts.error(err instanceof Error ? err.message : "Failed to load users");
     } finally {
       setLoading(false);
     }
   }, [storeId, toasts.error]);
+
+  const locationLabel = (user: UserRow, access: UserLocationAccess | undefined) => {
+    if (user.role === "admin" || user.role === "manager") return "All locations";
+    if (!access || access.allLocations) return "All locations";
+    if (access.locationIds.length === 0) return "None";
+    if (access.locationIds.length === 1) {
+      return locations.find((location) => location.id === access.locationIds[0])?.name ?? "1 location";
+    }
+    return `${access.locationIds.length} locations`;
+  };
 
   useEffect(() => {
     load();
@@ -98,6 +134,7 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
                   <th className="px-4 py-2.5 font-medium">Name</th>
                   <th className="px-4 py-2.5 font-medium">Email</th>
                   <th className="px-4 py-2.5 font-medium">Role</th>
+                  <th className="px-4 py-2.5 font-medium">Locations</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
@@ -108,6 +145,9 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
                     <td className="px-4 py-3 font-medium text-ink-900">{u.full_name || "—"}</td>
                     <td className="px-4 py-3 text-ink-600">{u.email}</td>
                     <td className="px-4 py-3"><span className={`chip ${ROLE_COLORS[u.role]}`}>{ROLE_LABELS[u.role]}</span></td>
+                    <td className="px-4 py-3">
+                      <span className="text-[11px] font-medium text-ink-600">{locationLabel(u, accessByUser.get(u.id))}</span>
+                    </td>
                     <td className="px-4 py-3">
                       {u.is_active ? (
                         <span className="chip bg-emerald-50 text-emerald-600">Active</span>
@@ -152,8 +192,8 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
           </div>
         )}
 
-        {showAdd && <AddUserModal storeId={storeId} onClose={() => setShowAdd(false)} onDone={load} toasts={toasts} />}
-        {editing && <EditUserModal storeId={storeId} user={editing} onClose={() => setEditing(null)} onDone={load} toasts={toasts} />}
+        {showAdd && <AddUserModal storeId={storeId} locations={locations} onClose={() => setShowAdd(false)} onDone={load} toasts={toasts} />}
+        {editing && <EditUserModal storeId={storeId} user={editing} locations={locations} access={accessByUser.get(editing.id)} onClose={() => setEditing(null)} onDone={load} toasts={toasts} />}
         {resetting && <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} toasts={toasts} />}
       </div>
     </div>
@@ -302,9 +342,4 @@ function ResetPasswordModal({ user, onClose, toasts }: { user: UserRow; onClose:
         <div><label className="label">New password</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} autoFocus /></div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Reset password</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /

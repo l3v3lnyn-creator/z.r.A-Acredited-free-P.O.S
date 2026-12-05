@@ -182,6 +182,28 @@ export async function readLocationsFull(storeId: string): Promise<LocalLocation[
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Refresh the cached locations without pulling the whole product catalogue. */
+export async function refreshLocations(storeId: string): Promise<LocalLocation[]> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return readLocationsFull(storeId);
+  }
+
+  const { data, error } = await supabase
+    .from("inventory_locations")
+    .select("*")
+    .eq("store_id", storeId);
+
+  if (error) return readLocationsFull(storeId);
+
+  const pending = await pendingEntityIds("location");
+  const rows = ((data ?? []) as Omit<LocalLocation, "store_id">[])
+    .filter((row) => !pending.has(row.id))
+    .map((row) => ({ ...row, store_id: storeId }));
+
+  if (rows.length > 0) await db.locations.bulkPut(rows);
+  return readLocationsFull(storeId);
+}
+
 /** Everything the inventory screen needs, straight from Dexie. */
 export async function readInventory(
   storeId: string,
