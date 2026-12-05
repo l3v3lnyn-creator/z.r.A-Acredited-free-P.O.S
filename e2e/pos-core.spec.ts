@@ -23,6 +23,19 @@ test.describe("Lusaka POS Core Features", () => {
     await expect(page.getByRole("button", { name: "Create store", exact: true })).toBeVisible();
   });
 
+  test("password can be revealed while signing in", async ({ page }) => {
+    await page.goto("/");
+    const password = page.locator("#login-password");
+    await expect(password).toHaveAttribute("type", "password");
+
+    await page.getByRole("button", { name: "Show password", exact: true }).click();
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(page.getByRole("button", { name: "Hide password", exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Hide password", exact: true }).click();
+    await expect(password).toHaveAttribute("type", "password");
+  });
+
   test("login flow works", async ({ page }) => {
     await signIn(page);
     await expect(page.getByText("My Store").first()).toBeVisible();
