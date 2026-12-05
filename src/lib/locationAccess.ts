@@ -1,4 +1,4 @@
-import { db, newId, type LocalLocation, type LocalLocationAccessRow, type LocalLocationAccessSetting } from "./db";
+import { db, type LocalLocation, type LocalLocationAccessRow, type LocalLocationAccessSetting } from "./db";
 import { getDeviceId } from "./device";
 import { supabase } from "./supabase";
 import { isOnline, noteLocalWrite } from "./sync/engine";
@@ -209,9 +209,4 @@ export async function readAccessibleLocations(
 
   const allowed = new Set(access.locationIds);
   return active.filter((row) => allowed.has(row.id));
-}
-
-/** Stable id helper kept for callers that need a fresh local access row id. */
-export function newLocationAccessId(): string {
-  return newId();
 }
