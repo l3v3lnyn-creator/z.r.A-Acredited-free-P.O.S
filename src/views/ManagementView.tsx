@@ -49,6 +49,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
   const [cashTx, setCashTx] = useState<CashTransaction[]>([]);
   const [staff, setStaff] = useState<{ id: string; full_name: string; email: string; role: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const locFilter = locationId && locationId !== "all" ? locationId : null;
 
@@ -104,7 +105,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
         setLoading(false);
       }
     })();
-  }, [locationId, range, fromDate, toDate]);
+  }, [locationId, range, fromDate, toDate, refreshKey]);
 
   if (loading) return <PageSkeleton />;
 
@@ -158,8 +159,8 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
           {sub === "sales" && <SalesReport sales={sales} toasts={toasts} />}
           {sub === "products" && <ProductReport products={products} sales={sales} toasts={toasts} />}
           {sub === "inventory" && <InventoryReport products={products} toasts={toasts} />}
-          {sub === "expenses" && <ExpenseReport cashTx={cashTx} toasts={toasts} locationId={locFilter} />}
-          {sub === "cash" && <CashReport cashTx={cashTx} toasts={toasts} locationId={locFilter} />}
+          {sub === "expenses" && <ExpenseReport cashTx={cashTx} toasts={toasts} locationId={locFilter} onChanged={() => setRefreshKey((k) => k + 1)} />}
+          {sub === "cash" && <CashReport cashTx={cashTx} toasts={toasts} locationId={locFilter} onChanged={() => setRefreshKey((k) => k + 1)} />}
           {sub === "company" && <CompanyReport sales={sales} products={products} cashTx={cashTx} toasts={toasts} />}
           {sub === "shift" && <ShiftReport sales={sales} cashTx={cashTx} toasts={toasts} />}
           {sub === "tax" && <TaxReport sales={sales} toasts={toasts} />}
@@ -460,7 +461,7 @@ function InventoryReport({ products, toasts }: { products: ZraProduct[]; toasts:
 
 const EXPENSE_CATEGORIES = ["Rent", "Utilities", "Supplies", "Transport", "Salaries", "Maintenance", "Marketing", "Other"];
 
-function ExpenseReport({ cashTx, toasts, locationId }: { cashTx: CashTransaction[]; toasts: Toasts; locationId: string | null }) {
+function ExpenseReport({ cashTx, toasts, locationId, onChanged }: { cashTx: CashTransaction[]; toasts: Toasts; locationId: string | null; onChanged: () => void }) {
   const [adding, setAdding] = useState(false);
   const expenses = cashTx.filter((t) => t.type === "expense");
   const total = expenses.reduce((s, x) => s + Number(x.amount), 0);
@@ -529,14 +530,14 @@ function ExpenseReport({ cashTx, toasts, locationId }: { cashTx: CashTransaction
           </table>
         </div>
       )}
-      {adding && <CashTxForm type="expense" toasts={toasts} locationId={locationId} onClose={() => setAdding(false)} onSaved={() => window.location.reload()} />}
+      {adding && <CashTxForm type="expense" toasts={toasts} locationId={locationId} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); onChanged(); }} />}
     </div>
   );
 }
 
 /* ---------- Pay In / Pay Out ---------- */
 
-function CashReport({ cashTx, toasts, locationId }: { cashTx: CashTransaction[]; toasts: Toasts; locationId: string | null }) {
+function CashReport({ cashTx, toasts, locationId, onChanged }: { cashTx: CashTransaction[]; toasts: Toasts; locationId: string | null; onChanged: () => void }) {
   const [adding, setAdding] = useState<CashTxType | null>(null);
   const payIn = cashTx.filter((t) => t.type === "pay_in");
   const payOut = cashTx.filter((t) => t.type === "pay_out");
@@ -612,7 +613,7 @@ function CashReport({ cashTx, toasts, locationId }: { cashTx: CashTransaction[];
           </table>
         </div>
       )}
-      {adding && <CashTxForm type={adding} toasts={toasts} locationId={locationId} onClose={() => setAdding(null)} onSaved={() => window.location.reload()} />}
+      {adding && <CashTxForm type={adding} toasts={toasts} locationId={locationId} onClose={() => setAdding(null)} onSaved={() => { setAdding(null); onChanged(); }} />}
     </div>
   );
 }
@@ -661,23 +662,23 @@ function CashTxForm({ type, toasts, locationId, onClose, onSaved }: { type: Cash
       <div className="space-y-3">
         <div>
           <span className="label">Amount (ZMW) *</span>
-          <input className="input" type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className="input" aria-label="Amount" type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
         {type === "expense" && (
           <div>
             <span className="label">Category</span>
-            <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <select className="input" aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
               {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
         )}
         <div>
           <span className="label">Description *</span>
-          <input className="input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={type === "expense" ? "What was this for?" : "Reason for cash movement"} />
+          <input className="input" aria-label="Description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={type === "expense" ? "What was this for?" : "Reason for cash movement"} />
         </div>
         <div>
           <span className="label">Reference (optional)</span>
-          <input className="input" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Receipt no, invoice no, etc." />
+          <input className="input" aria-label="Reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Receipt no, invoice no, etc." />
         </div>
       </div>
       <div className="mt-5 flex justify-end gap-2">
