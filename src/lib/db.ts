@@ -11,6 +11,8 @@ import type {
   ZraInvoice,
   CashTransaction,
   AdjustmentReasonCode,
+  PurchaseOrder,
+  PurchaseOrderItem,
 } from "./types";
 
 export type SyncState = "pending" | "synced" | "failed" | "conflict";
@@ -333,6 +335,8 @@ export class PosDatabase extends Dexie {
   products!: Table<LocalProduct, string>;
   stock_levels!: Table<LocalStockLevel, string>;
   stock_adjustments!: Table<LocalStockAdjustment, string>;
+  purchase_orders!: Table<LocalPurchaseOrder, string>;
+  purchase_order_items!: Table<LocalPurchaseOrderItem, string>;
   locations!: Table<LocalLocation, string>;
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
@@ -402,6 +406,11 @@ export class PosDatabase extends Dexie {
     // Settings list tables (groups, displays, courses, methods) share a cache.
     this.version(7).stores({
       settings_lists: "id, store_id, table, [store_id+table]",
+    });
+    // Purchase orders can be created and received with no network.
+    this.version(8).stores({
+      purchase_orders: "id, store_id, status, created_at, updated_at",
+      purchase_order_items: "id, store_id, purchase_order_id, product_id, updated_at",
     });
   }
 }

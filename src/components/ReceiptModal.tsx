@@ -115,7 +115,7 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
         </div>
 
         {/* On-screen preview */}
-        <div className="max-h-[52dvh] overflow-y-auto overscroll-contain rounded-lg border border-ink-200 bg-white p-4 font-mono text-xs text-ink-900">
+        <div className="receipt-paper max-h-[52dvh] overflow-y-auto overscroll-contain rounded-lg border border-ink-200 bg-white p-4 font-mono text-xs text-ink-900">
           <div className="text-center font-bold text-base">{data.brandName ?? "RETAIL POS"}</div>
           <div className="text-center text-[10px]">{data.companyAddress ?? "Lusaka, Zambia"}</div>
           <div className="text-center text-[10px]">TPIN: {data.tpin || "—"}</div>

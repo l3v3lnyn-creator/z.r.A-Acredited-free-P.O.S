@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getActiveStoreId } from "../lib/activeStore";
 import { readInventory, refreshAdjustments, refreshProducts } from "../lib/repo/catalog";
+import { readPurchaseOrders, refreshPurchaseOrders } from "../lib/repo/purchaseOrders";
 import type {
   InventoryLocation,
   StockAdjustment,
@@ -122,32 +123,40 @@ export function usePurchaseOrders() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    const storeId = getActiveStoreId();
+    if (!storeId) {
       setOrders([]);
       setItems({});
       setLoading(false);
-      setError("Purchase orders need an internet connection.");
       return;
     }
 
-    const [poRes, itemRes] = await Promise.all([
-      supabase.from("purchase_orders").select("*").order("created_at", { ascending: false }),
-      supabase.from("purchase_order_items").select("*").order("created_at", { ascending: true }),
-    ]);
-    if (poRes.error) { setError(poRes.error.message); setLoading(false); return; }
-    if (itemRes.error) { setError(itemRes.error.message); setLoading(false); return; }
-    setOrders((poRes.data as PurchaseOrder[]) ?? []);
-    const map: Record<string, PurchaseOrderItem[]> = {};
-    for (const it of (itemRes.data as PurchaseOrderItem[]) ?? []) {
-      (map[it.purchase_order_id] ??= []).push(it);
-    }
-    setItems(map);
+    setError(null);
+    const cached = await readPurchaseOrders(storeId);
+    setOrders(cached.orders);
+    setItems(cached.items);
     setLoading(false);
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+    try {
+      const fresh = await refreshPurchaseOrders(storeId);
+      setOrders(fresh.orders);
+      setItems(fresh.items);
+    } catch (err) {
+      // Keep the cached orders; only surface an error when there is nothing.
+      if (cached.orders.length === 0) {
+        setError(err instanceof Error ? err.message : "Could not load purchase orders");
+      }
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const onChange = () => void load();
+    window.addEventListener("pos:data-changed", onChange);
+    return () => window.removeEventListener("pos:data-changed", onChange);
+  }, [load]);
+
   return { orders, items, loading, error, reload: load };
 }

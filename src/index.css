@@ -313,6 +313,96 @@ body {
   .animate-env-pop { animation: none; }
 }
 
+/* ─────────────────────────────────────────────────────────────────────────
+ * Dark mode contrast layer
+ *
+ * Screens are written against the light "ink" palette: text-ink-900 for
+ * primary copy, text-ink-500 for labels, bg-white for cards. The overrides
+ * near the top of this file only re-skin a handful of component classes, so
+ * every plain utility kept its near-black value and vanished on the dark
+ * surfaces. Flipping the utilities themselves fixes every screen at once
+ * without touching the component markup.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/* Ink text ramp, inverted: 900 = primary copy, 400/500 = muted labels */
+:root.dark .text-ink-950,
+:root.dark .text-ink-900 { color: #f3f1ec; }
+:root.dark .text-ink-800 { color: #e6e2da; }
+:root.dark .text-ink-700 { color: #d4cfc5; }
+:root.dark .text-ink-600 { color: #bab4a8; }
+:root.dark .text-ink-500 { color: #a49d8f; }
+:root.dark .text-ink-400 { color: #8e8779; }
+:root.dark .text-ink-300 { color: #787266; }
+
+/* Form labels and section headings sit on dark cards now */
+:root.dark .label,
+:root.dark .section-label { color: rgba(232, 230, 225, 0.7); }
+:root.dark .eyebrow { color: #d9b779; }
+
+/* Accent text that is too dark against a dark surface */
+:root.dark .text-brand-700,
+:root.dark .text-brand-800 { color: #6fc99e; }
+:root.dark .text-brand-900 { color: #a7e8c9; }
+:root.dark .text-success-700 { color: #5fd6a6; }
+:root.dark .text-error-700 { color: #f6a5a5; }
+:root.dark .text-warning-700 { color: #f2c96b; }
+:root.dark .text-accent-600,
+:root.dark .text-accent-700 { color: #dcb878; }
+:root.dark .text-secondary-700 { color: #9dc0d8; }
+
+/* Light surfaces that were hard-coded per screen */
+:root.dark .bg-white { background-color: #1c1a17; }
+:root.dark .bg-ink-50 { background-color: rgba(255, 255, 255, 0.045); }
+:root.dark .bg-ink-100 { background-color: rgba(255, 255, 255, 0.075); }
+:root.dark .bg-ink-200 { background-color: rgba(255, 255, 255, 0.12); }
+:root.dark .bg-white\/60,
+:root.dark .bg-white\/70,
+:root.dark .bg-white\/80 { background-color: rgba(255, 255, 255, 0.06); }
+:root.dark [class*="bg-[#fffdf9]"] { background-color: #1c1a17; }
+:root.dark [class*="bg-[#fbf9f4]"],
+:root.dark [class*="bg-[#fbf8f1]"] { background-color: #17150f; }
+:root.dark [class*="bg-[#f8f6f1]"],
+:root.dark [class*="bg-[#f7f4ed]"] { background-color: #14120f; }
+
+/* Hover states tied to the light palette */
+:root.dark .hover\:bg-ink-50:hover,
+:root.dark .hover\:bg-ink-50\/60:hover,
+:root.dark .hover\:bg-ink-100:hover { background-color: rgba(255, 255, 255, 0.06); }
+:root.dark .hover\:bg-white:hover,
+:root.dark .hover\:bg-white\/60:hover { background-color: #26231f; }
+:root.dark .hover\:bg-brand-50:hover { background-color: rgba(44, 138, 98, 0.16); }
+:root.dark .hover\:bg-ink-900\/\[0\.045\]:hover { background-color: rgba(255, 255, 255, 0.06); }
+:root.dark .hover\:text-ink-800:hover,
+:root.dark .hover\:text-ink-700:hover { color: #f3f1ec; }
+
+/* Borders and table dividers */
+:root.dark .border-ink-100,
+:root.dark .border-ink-200,
+:root.dark .border-ink-200\/60,
+:root.dark .border-ink-200\/70,
+:root.dark .border-ink-200\/90,
+:root.dark .border-ink-300 { border-color: rgba(255, 255, 255, 0.10); }
+:root.dark .divide-ink-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+/* Bulletproof the dialog shell: it uses an arbitrary light hex */
+:root.dark .modal-panel {
+  background-color: #1c1a17;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* The on-screen receipt preview must stay paper-white so it matches print */
+:root.dark .receipt-paper { background-color: #ffffff; color: #1b1a18; }
+:root.dark .receipt-paper .text-ink-950,
+:root.dark .receipt-paper .text-ink-900,
+:root.dark .receipt-paper .text-ink-800,
+:root.dark .receipt-paper .text-ink-700,
+:root.dark .receipt-paper .text-ink-600 { color: #1b1a18; }
+:root.dark .receipt-paper .text-ink-500,
+:root.dark .receipt-paper .text-ink-400 { color: #5c574e; }
+:root.dark .receipt-paper .border-ink-300 { border-color: #cec8bb; }
+
 /* Environment theme CSS variables */
 :root {
   --env-primary: #10b981;
