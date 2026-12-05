@@ -97,7 +97,7 @@ test.describe("offline purchase orders", () => {
     // ── Network off ────────────────────────────────────────────────────────
     await context.setOffline(true);
 
-    await page.getByRole("button", { name: "New order", exact: true }).click();
+    await page.getByRole("button", { name: "New order", exact: true }).first().click();
     const create = page.getByRole("dialog");
     await create.getByRole("button", { name: "Add line", exact: true }).click();
 
