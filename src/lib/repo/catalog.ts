@@ -83,9 +83,11 @@ export async function refreshProducts(storeId: string): Promise<number> {
   const products = ((prodRes.data ?? []) as ZraProduct[]).map((p) => ({ ...p, store_id: storeId })) as LocalProduct[];
   const locations = ((locRes.data ?? []) as { id: string }[]).map((l) => ({ ...l, store_id: storeId }));
 
-  const pending = await pendingStockProductIds();
+  const pending = await pendingEntityIds("product");
+  const pendingStock = await pendingStockProductIds();
   await db.transaction("rw", db.products, db.locations, db.stock_levels, async () => {
-    if (products.length > 0) await db.products.bulkPut(products);
+    const safeProducts = products.filter((p) => !pending.has(p.id));
+    if (safeProducts.length > 0) await db.products.bulkPut(safeProducts);
     if (locations.length > 0) await db.locations.bulkPut(locations as LocalLocation[]);
     const levels = (levelRes.data ?? []) as Array<{
       id: string;
@@ -96,7 +98,7 @@ export async function refreshProducts(storeId: string): Promise<number> {
     }>;
     for (const level of levels) {
       // A queued movement is newer than this row; keep the local quantity.
-      if (pending.has(level.product_id)) continue;
+      if (pendingStock.has(level.product_id)) continue;
       await putStockLevel({ ...level, quantity: Number(level.quantity), store_id: storeId });
     }
   });
@@ -137,9 +139,13 @@ export async function refreshMenu(storeId: string): Promise<number> {
   const categories: MenuCategory[] = ((catRes.data ?? []) as MenuCategory[]).map((c) => ({ ...c, store_id: storeId }));
   const items: MenuItem[] = ((itemRes.data ?? []) as MenuItem[]).map((i) => ({ ...i, store_id: storeId }));
 
+  const pendingCats = await pendingEntityIds("menu_category");
+  const pendingItems = await pendingEntityIds("menu_item");
   await db.transaction("rw", db.menu_categories, db.menu_items, async () => {
-    await db.menu_categories.bulkPut(categories as any);
-    await db.menu_items.bulkPut(items as any);
+    const safeCats = categories.filter((c) => !pendingCats.has(c.id));
+    const safeItems = items.filter((i) => !pendingItems.has(i.id));
+    if (safeCats.length > 0) await db.menu_categories.bulkPut(safeCats as any);
+    if (safeItems.length > 0) await db.menu_items.bulkPut(safeItems as any);
   });
 
   // Read path only: see refreshProducts — re-queueing server rows caused a loop.
@@ -156,7 +162,9 @@ export async function refreshTables(storeId: string): Promise<number> {
   const { data, error } = await supabase.from("restaurant_tables").select("*").eq("store_id", storeId);
   if (error) throw new Error(error.message);
   const rows = ((data ?? []) as RestaurantTable[]).map((t) => ({ ...t, store_id: storeId })) as LocalTable[];
-  if (rows.length > 0) await db.restaurant_tables.bulkPut(rows);
+  const pending = await pendingEntityIds("table");
+  const safe = rows.filter((t) => !pending.has(t.id));
+  if (safe.length > 0) await db.restaurant_tables.bulkPut(safe);
 
   // Read path only: see refreshProducts — re-queueing server rows caused a loop.
   return rows.length;
@@ -543,7 +551,9 @@ export async function refreshDepartments(storeId: string): Promise<number> {
   const { data, error } = await supabase.from("departments").select("*").eq("store_id", storeId);
   if (error) throw new Error(error.message);
   const rows = ((data ?? []) as LocalDepartment[]).map((d) => ({ ...d, store_id: storeId }));
-  if (rows.length > 0) await db.departments.bulkPut(rows);
+  const pending = await pendingEntityIds("department");
+  const safe = rows.filter((d) => !pending.has(d.id));
+  if (safe.length > 0) await db.departments.bulkPut(safe);
   return rows.length;
 }
 
