@@ -12,6 +12,7 @@ import { ListPageSkeleton } from "../components/Skeleton";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { usePrinterSettings } from "../hooks/usePrinterSettings";
 import { localInvoices } from "../lib/repo/reports";
+import { deleteInvoice, markInvoicePaid } from "../lib/repo/invoices";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -49,15 +50,14 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
 
   const deleteSale = async (sale: ZraInvoice) => {
     if (!window.confirm("Are you sure? This will permanently delete the sale record.")) return;
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setClearing(true);
     try {
-      const { error: lineErr } = await supabase.from("sales_lines").delete().eq("invoice_id", sale.id);
-      if (lineErr) throw lineErr;
-      const { error: invErr } = await supabase.from("zra_invoices").delete().eq("id", sale.id);
-      if (invErr) throw invErr;
+      await deleteInvoice(storeId, sale.id);
       toasts.success("Sale deleted");
       setSelected(null);
-      load();
+      await load();
     } catch (err) {
       toasts.error(err instanceof Error ? err.message : "Failed to delete sale");
     } finally {
@@ -66,15 +66,19 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
   };
 
   const markAsPaid = async (sale: ZraInvoice) => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setClearing(true);
     try {
-      const { error } = await supabase.from("zra_invoices")
-        .update({ payment_status: "paid", balance_due: 0 })
-        .eq("id", sale.id);
-      if (error) throw error;
+      await markInvoicePaid(storeId, {
+        id: sale.id,
+        localid: sale.localid,
+        balance_due: Number(sale.balance_due ?? sale.tot_amt ?? 0),
+        tot_amt: Number(sale.tot_amt ?? 0),
+      });
       toasts.success("Sale marked as paid");
       setSelected(null);
-      load();
+      await load();
     } catch (err) {
       toasts.error(err instanceof Error ? err.message : "Failed to update sale");
     } finally {

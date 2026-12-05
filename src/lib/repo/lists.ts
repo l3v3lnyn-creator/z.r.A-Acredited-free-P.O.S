@@ -78,11 +78,11 @@ export async function refreshListRows<T extends LocalListRow>(storeId: string, t
   return readListRows<T>(storeId, table);
 }
 
-export async function queueListSave<T extends LocalListRow>(
+export async function queueListSave(
   storeId: string,
   table: ListTable,
-  row: Partial<T> & { id?: string | null },
-): Promise<T> {
+  row: Record<string, unknown> & { id?: string | null },
+): Promise<LocalListRow & { id: string }> {
   const id = row.id || newId();
   const key = cacheKey(table, id);
   const existing = await db.settings_lists.get(key);
@@ -114,7 +114,7 @@ export async function queueListSave<T extends LocalListRow>(
     }),
   );
   void noteLocalWrite(storeId);
-  return next as T;
+  return next as LocalListRow & { id: string };
 }
 
 export async function queueListDelete(storeId: string, table: ListTable, id: string): Promise<void> {

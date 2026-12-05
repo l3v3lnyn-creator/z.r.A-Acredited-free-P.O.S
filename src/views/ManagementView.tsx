@@ -9,6 +9,7 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/Skeleton";
 import { localInvoices, localProducts, localCashTransactions } from "../lib/repo/reports";
+import { queueCashTransaction } from "../lib/repo/cash";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 import { ReceiptsReport } from "./ReceiptsReport";
@@ -629,16 +630,28 @@ function CashTxForm({ type, toasts, locationId, onClose, onSaved }: { type: Cash
     const amt = Number(amount);
     if (!amt || amt <= 0) { toasts.error("Enter a valid amount"); return; }
     if (!description.trim()) { toasts.error("Description is required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    const { data: user } = await supabase.from("user_profiles").select("id").eq("id", (await supabase.auth.getUser()).data.user?.id).maybeSingle();
-    const { error } = await supabase.from("cash_transactions").insert({
-      type, amount: amt, category: type === "expense" ? category : "", description: description.trim(),
-      reference: reference.trim() || null, location_id: locationId, created_by: (user as { id: string } | null)?.id ?? null,
-    });
-    setSaving(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(type === "pay_in" ? "Pay in recorded" : type === "pay_out" ? "Pay out recorded" : "Expense recorded");
-    onSaved();
+    try {
+      // Who recorded it is a nice-to-have; the row must still save offline.
+      const userId = (await supabase.auth.getUser().catch(() => null))?.data.user?.id ?? null;
+      await queueCashTransaction(storeId, {
+        type,
+        amount: amt,
+        category: type === "expense" ? category : "",
+        description: description.trim(),
+        reference: reference.trim() || null,
+        locationId,
+        createdBy: userId,
+      });
+      toasts.success(type === "pay_in" ? "Pay in recorded" : type === "pay_out" ? "Pay out recorded" : "Expense recorded");
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not record transaction");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const title = type === "pay_in" ? "Record Pay In" : type === "pay_out" ? "Record Pay Out" : "Add Expense";

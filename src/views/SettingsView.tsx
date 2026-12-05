@@ -19,6 +19,8 @@ import {
 } from "../lib/repo/config";
 import { buildDiagnosticsReport } from "../lib/diagnostics";
 import { queueListDelete, queueListSave, refreshListRows } from "../lib/repo/lists";
+import { queueLocationSave } from "../lib/repo/catalog";
+import { newId } from "../lib/db";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -1086,6 +1088,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   if (!storeId) { toasts.error("No active store"); return; }
                   try {
                     const saved = await saveConfigRow(storeId, "zra_config", {
+                      id: null,
                       tpin: "", branch_id: "001", currency: "ZMW", environment: "production",
                       timeout: 30, digitax_environment: "production",
                     });
@@ -1864,7 +1867,7 @@ function CreateMmConfig({ toasts, onCreate }: { toasts: Toasts; onCreate: (c: Mm
         const storeId = getActiveStoreId();
         if (!storeId) { toasts.error("No active store"); return; }
         try {
-          const saved = await saveConfigRow(storeId, "mobile_money_config", { environment: "production" });
+          const saved = await saveConfigRow(storeId, "mobile_money_config", { id: null, environment: "production" });
           onCreate(saved as unknown as MmConfig);
         } catch (err) {
           toasts.error(err instanceof Error ? err.message : "Could not create config");
@@ -1913,12 +1916,23 @@ function LocationsSection({ locations, toasts, onReload }: { locations: Inventor
 
   const add = async () => {
     if (!name.trim() || !code.trim()) { toasts.error("Name and code are required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    const { error } = await supabase.from("inventory_locations").insert({ name: name.trim(), code: code.trim().toUpperCase(), address: address.trim() || null });
-    setSaving(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success("Location added");
-    setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
+    try {
+      await queueLocationSave(storeId, {
+        id: newId(),
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        address: address.trim() || null,
+      });
+      toasts.success("Location added");
+      setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not add location");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

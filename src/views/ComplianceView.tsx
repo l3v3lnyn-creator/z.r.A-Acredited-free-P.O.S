@@ -7,6 +7,8 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { ListPageSkeleton } from "../components/Skeleton";
 import { Modal } from "../components/Modal";
+import { getActiveStoreId } from "../lib/activeStore";
+import { localInvoices } from "../lib/repo/reports";
 import type { Toasts } from "../hooks/useToasts";
 
 export function ComplianceView({ toasts }: { toasts: Toasts }) {
@@ -22,7 +24,30 @@ export function ComplianceView({ toasts }: { toasts: Toasts }) {
   const [section, setSection] = useState<"invoices" | "refunds" | "customers" | "stock">("invoices");
 
   const load = useCallback(async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setInvoices([]); setCustomers([]); setFiscalisedSales([]); setRefunds([]); setStockMovements([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+
+    // Invoices and refunds are cached locally, so the compliance lists render
+    // on a till with no network. Customers and ZRA stock movements are only
+    // maintained by the ZRA proxy, so they stay online-only.
+    try {
+      const local = await localInvoices(storeId);
+      setInvoices(local.filter((i) => ["failed", "pending", "payment_pending"].includes(String(i.sale_status ?? ""))));
+      setFiscalisedSales(local.filter((i) => i.sale_status === "fiscalised" && !i.refund));
+      setRefunds(local.filter((i) => i.kind === "REFUND"));
+    } catch {
+      /* keep whatever is on screen */
+    }
+    setLoading(false);
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
     try {
       const [invRes, custRes, fisRes, refRes, smRes] = await Promise.all([
         supabase.from("zra_invoices").select("*").in("sale_status", ["failed", "pending", "payment_pending"]).order("created_at", { ascending: false }).limit(200),
@@ -31,15 +56,13 @@ export function ComplianceView({ toasts }: { toasts: Toasts }) {
         supabase.from("zra_invoices").select("*").eq("kind", "REFUND").order("created_at", { ascending: false }).limit(100),
         supabase.from("zra_stock_movements").select("*").order("created_at", { ascending: false }).limit(200),
       ]);
-      setInvoices((invRes.data as ZraInvoice[]) ?? []);
-      setCustomers((custRes.data as ZraCustomer[]) ?? []);
-      setFiscalisedSales((fisRes.data as ZraInvoice[]) ?? []);
-      setRefunds((refRes.data as ZraInvoice[]) ?? []);
-      setStockMovements((smRes.data as ZraStockMovement[]) ?? []);
+      if (invRes.data) setInvoices((invRes.data as ZraInvoice[]) ?? []);
+      if (custRes.data) setCustomers((custRes.data as ZraCustomer[]) ?? []);
+      if (fisRes.data) setFiscalisedSales((fisRes.data as ZraInvoice[]) ?? []);
+      if (refRes.data) setRefunds((refRes.data as ZraInvoice[]) ?? []);
+      if (smRes.data) setStockMovements((smRes.data as ZraStockMovement[]) ?? []);
     } catch {
       // Offline: keep cached data
-    } finally {
-      setLoading(false);
     }
   }, []);
 

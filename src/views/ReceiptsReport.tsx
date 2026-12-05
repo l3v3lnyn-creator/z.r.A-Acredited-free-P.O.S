@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "../lib/supabase";
 import type { ZraInvoice } from "../lib/types";
 import { formatMoney, formatDate } from "../lib/money";
 import { toCSV, downloadCSV } from "../lib/csv";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { EmptyState } from "../components/EmptyState";
+import { getActiveStoreId } from "../lib/activeStore";
+import { deleteInvoice, markInvoicePaid } from "../lib/repo/invoices";
 import type { Toasts } from "../hooks/useToasts";
 
 interface ReceiptsReportProps {
@@ -43,19 +44,30 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
 
   const deleteSale = async (sale: ZraInvoice) => {
     if (!window.confirm("Are you sure? This will permanently delete the sale record.")) return;
-    const { error } = await supabase.from("sales_lines").delete().eq("invoice_id", sale.id);
-    if (error) { toasts.error(`Failed to clear lines: ${error.message}`); return; }
-    const { error: invErr } = await supabase.from("zra_invoices").delete().eq("id", sale.id);
-    if (invErr) { toasts.error(`Failed to delete invoice: ${invErr.message}`); return; }
-    toasts.success("Sale deleted from history");
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await deleteInvoice(storeId, sale.id);
+      toasts.success("Sale deleted from history");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to delete sale");
+    }
   };
 
   const markAsPaid = async (sale: ZraInvoice) => {
-    const { error } = await supabase.from("zra_invoices")
-      .update({ payment_status: "paid", balance_due: 0 })
-      .eq("id", sale.id);
-    if (error) { toasts.error(`Failed to mark as paid: ${error.message}`); return; }
-    toasts.success("Sale marked as paid");
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await markInvoicePaid(storeId, {
+        id: sale.id,
+        localid: sale.localid,
+        balance_due: Number(sale.balance_due ?? sale.tot_amt ?? 0),
+        tot_amt: Number(sale.tot_amt ?? 0),
+      });
+      toasts.success("Sale marked as paid");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to mark as paid");
+    }
   };
 
   const exportCsv = () => {
