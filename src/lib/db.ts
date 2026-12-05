@@ -71,6 +71,15 @@ export interface LocalStockAdjustment {
   created_at: string;
 }
 
+export interface LocalPurchaseOrder extends PurchaseOrder {
+  store_id: string;
+}
+
+export interface LocalPurchaseOrderItem extends PurchaseOrderItem {
+  store_id: string;
+  updated_at: string;
+}
+
 export interface LocalLocation extends InventoryLocation {
   store_id: string;
 }
