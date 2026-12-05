@@ -141,7 +141,7 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
               </thead>
               <tbody className="divide-y divide-ink-100">
                 {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-ink-50/50">
+                  <tr key={u.id} data-user-id={u.id} className="hover:bg-ink-50/50">
                     <td className="px-4 py-3 font-medium text-ink-900">{u.full_name || "—"}</td>
                     <td className="px-4 py-3 text-ink-600">{u.email}</td>
                     <td className="px-4 py-3"><span className={`chip ${ROLE_COLORS[u.role]}`}>{ROLE_LABELS[u.role]}</span></td>
