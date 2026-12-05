@@ -1,4 +1,4 @@
-import { db, type LocalMenuItem, type LocalProduct, type LocalTable } from "../db";
+import { db, newId, type LocalDepartment, type LocalMenuItem, type LocalProduct, type LocalTable } from "../db";
 import { getDeviceId } from "../device";
 import { supabase } from "../supabase";
 import { noteLocalWrite } from "../sync/engine";
@@ -125,35 +125,270 @@ export async function queueProductUpdate(
   product: Partial<ZraProduct> & { id: string },
   baseUpdatedAt?: string | null,
 ): Promise<void> {
+  await queueProductSave(storeId, product, baseUpdatedAt);
+}
+
+/** Defaults for a brand-new product so the row is complete before it syncs. */
+function productDefaults(storeId: string, id: string): LocalProduct {
+  const now = new Date().toISOString();
+  return {
+    id,
+    store_id: storeId,
+    localid: newId(),
+    plu: id,
+    name: "Product",
+    type: "singleItem",
+    vat_cat: "STANDARD_RATED",
+    selling_incl: 0,
+    department: null,
+    country_of_origin: "ZM",
+    archive: false,
+    zra_registered: false,
+    created_at: now,
+    updated_at: now,
+    item_cd: null,
+    item_cls_cd: null,
+    item_ty_cd: "2",
+    pkg_unit_cd: "NT",
+    qty_unit_cd: "UOS",
+    tax_ty_cd: "A",
+    bcd: null,
+    item_expr_dt: null,
+    use_yn: "Y",
+    digitax_id: null,
+    item_number: null,
+    item_status: "PENDING",
+    stock_quantity: 0,
+    bar_code: null,
+    recommended_retail_price: null,
+    ipl_category_code: null,
+    tl_category_code: null,
+    excise_category_code: null,
+    tot_category_code: null,
+    insurable: false,
+    reorder_point: 0,
+    min_stock: 0,
+    max_stock: 0,
+    cost_price: 0,
+    last_count_date: null,
+    image_url: null,
+    environment_id: null,
+    is_shared: false,
+  };
+}
+
+/**
+ * Local-first product insert/update. The full merged row is queued because
+ * `sync_apply_op*` upserts every column it is given.
+ */
+export async function queueProductSave(
+  storeId: string,
+  product: Partial<ZraProduct> & { id: string },
+  baseUpdatedAt?: string | null,
+): Promise<LocalProduct> {
   const existing = await db.products.get(product.id);
-  if (existing) {
-    await db.products.put({ ...existing, ...product } as LocalProduct);
-  }
+  const next: LocalProduct = {
+    ...productDefaults(storeId, product.id),
+    ...(existing ?? {}),
+    ...product,
+    store_id: storeId,
+    updated_at: new Date().toISOString(),
+  };
 
   const op = makeOp({
     storeId,
     deviceId: getDeviceId(),
     entity: "product",
-    entityId: product.id,
-    op: "update",
-    payload: { ...product, store_id: storeId },
+    entityId: next.id,
+    op: existing ? "update" : "insert",
+    payload: { ...next } as Record<string, unknown>,
     baseUpdatedAt: baseUpdatedAt ?? existing?.updated_at ?? null,
   });
 
+  await db.transaction("rw", db.products, async () => {
+    await db.products.put(next);
+  });
+  await enqueueOp(op);
+  void noteLocalWrite(storeId);
+  return next;
+}
+
+export async function queueProductDelete(storeId: string, productId: string): Promise<void> {
+  const existing = await db.products.get(productId);
+  await db.products.delete(productId);
+
+  const op = makeOp({
+    storeId,
+    deviceId: getDeviceId(),
+    entity: "product",
+    entityId: productId,
+    op: "delete",
+    payload: { id: productId, store_id: storeId },
+    baseUpdatedAt: existing?.updated_at ?? null,
+  });
   await enqueueOp(op);
   void noteLocalWrite(storeId);
 }
 
-export async function queueMenuItemSave(storeId: string, item: Partial<MenuItem> & { id: string }): Promise<void> {
+/** Sum of the local stock levels for one product (all locations). */
+export async function localStockQuantity(storeId: string, productId: string): Promise<number> {
+  const levels = await db.stock_levels.where({ store_id: storeId, product_id: productId }).toArray();
+  return levels.reduce((sum, level) => sum + Number(level.quantity ?? 0), 0);
+}
+
+/**
+ * Sets the stock for one product at one location by queueing a movement with
+ * the difference. Movements are the same ledger sales use, so the server and
+ * every other device converge on the same quantity without a special RPC.
+ */
+export async function setProductStock(
+  storeId: string,
+  productId: string,
+  locationId: string,
+  quantity: number,
+): Promise<void> {
+  const target = Number.isFinite(quantity) ? quantity : 0;
+  const level = await db.stock_levels
+    .where({ store_id: storeId, product_id: productId, location_id: locationId })
+    .first();
+  const current = Number(level?.quantity ?? 0);
+  const delta = target - current;
+  if (delta === 0) return;
+
+  const now = new Date().toISOString();
+  const levelId = level?.id ?? newId();
+  await db.transaction("rw", db.stock_levels, db.products, async () => {
+    await db.stock_levels.put({
+      id: levelId,
+      store_id: storeId,
+      product_id: productId,
+      location_id: locationId,
+      quantity: target,
+      updated_at: now,
+    });
+    const product = await db.products.get(productId);
+    if (product) {
+      await db.products.update(productId, {
+        stock_quantity: Number(product.stock_quantity ?? 0) + delta,
+        updated_at: now,
+      });
+    }
+  });
+
+  const movementId = newId();
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "stock_movement",
+      entityId: movementId,
+      op: "insert",
+      payload: {
+        id: movementId,
+        product_id: productId,
+        location_id: locationId,
+        delta,
+        reason: "adjustment",
+        device_id: getDeviceId(),
+      },
+    }),
+  );
+  void noteLocalWrite(storeId);
+}
+
+/** Finds an active location from the local cache (used when offline). */
+export async function firstActiveLocationId(storeId: string): Promise<string | null> {
+  const rows = await db.locations.where({ store_id: storeId }).toArray();
+  const active = rows.filter((l) => l.is_active).sort((a, b) => a.name.localeCompare(b.name));
+  return active[0]?.id ?? null;
+}
+
+export async function readDepartments(storeId: string): Promise<LocalDepartment[]> {
+  const rows = await db.departments.where({ store_id: storeId }).toArray();
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function refreshDepartments(storeId: string): Promise<number> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
+  const { data, error } = await supabase.from("departments").select("*").eq("store_id", storeId);
+  if (error) throw new Error(error.message);
+  const rows = ((data ?? []) as LocalDepartment[]).map((d) => ({ ...d, store_id: storeId }));
+  if (rows.length > 0) await db.departments.bulkPut(rows);
+  return rows.length;
+}
+
+export async function queueDepartmentSave(
+  storeId: string,
+  department: { id: string; name: string },
+): Promise<void> {
+  const existing = await db.departments.get(department.id);
+  const now = new Date().toISOString();
+  const next: LocalDepartment = {
+    id: department.id,
+    store_id: storeId,
+    name: department.name,
+    created_at: existing?.created_at ?? now,
+    updated_at: now,
+  };
+  await db.departments.put(next);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "department",
+      entityId: next.id,
+      op: existing ? "update" : "insert",
+      payload: { ...next } as Record<string, unknown>,
+    }),
+  );
+  void noteLocalWrite(storeId);
+}
+
+export async function queueDepartmentDelete(storeId: string, departmentId: string): Promise<void> {
+  await db.departments.delete(departmentId);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "department",
+      entityId: departmentId,
+      op: "delete",
+      payload: { id: departmentId, store_id: storeId },
+    }),
+  );
+  void noteLocalWrite(storeId);
+}
+
+export async function queueMenuItemSave(storeId: string, item: Partial<MenuItem> & { id: string }): Promise<LocalMenuItem> {
   const existing = await db.menu_items.get(item.id);
+  const now = new Date().toISOString();
   const next: LocalMenuItem = {
-    ...(existing ?? ({} as LocalMenuItem)),
+    id: item.id,
+    name: "Item",
+    description: null,
+    price: 0,
+    cost_price: 0,
+    category_id: null,
+    vat_cat: "STANDARD_RATED",
+    plu: item.id,
+    bar_code: null,
+    image_url: null,
+    prep_time_mins: 0,
+    default_course: "none",
+    allergens: null,
+    calories: null,
+    is_available: true,
+    sort_order: 0,
+    location_id: null,
+    zra_product_id: null,
+    created_at: now,
+    updated_at: now,
+    ...(existing ?? {}),
     ...item,
     store_id: storeId,
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   } as LocalMenuItem;
 
-  // Use makeOp+enqueueOp pattern (same as invoices.ts does)
   const op = makeOp({
     storeId,
     deviceId: getDeviceId(),
@@ -168,18 +403,92 @@ export async function queueMenuItemSave(storeId: string, item: Partial<MenuItem>
   });
   await enqueueOp(op);
   void noteLocalWrite(storeId);
+  return next;
+}
+
+export async function queueMenuItemDelete(storeId: string, itemId: string): Promise<void> {
+  await db.menu_items.delete(itemId);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "menu_item",
+      entityId: itemId,
+      op: "delete",
+      payload: { id: itemId, store_id: storeId },
+    }),
+  );
+  void noteLocalWrite(storeId);
+}
+
+export async function queueMenuCategorySave(
+  storeId: string,
+  category: Partial<MenuCategory> & { id: string },
+): Promise<LocalMenuCategory> {
+  const existing = await db.menu_categories.get(category.id);
+  const now = new Date().toISOString();
+  const next: LocalMenuCategory = {
+    id: category.id,
+    name: "Category",
+    sort_order: 0,
+    is_active: true,
+    location_id: null,
+    created_at: now,
+    updated_at: now,
+    ...(existing ?? {}),
+    ...category,
+    store_id: storeId,
+    updated_at: now,
+  } as LocalMenuCategory;
+
+  await db.menu_categories.put(next);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "menu_category",
+      entityId: next.id,
+      op: existing ? "update" : "insert",
+      payload: { ...next } as Record<string, unknown>,
+    }),
+  );
+  void noteLocalWrite(storeId);
+  return next;
+}
+
+export async function queueMenuCategoryDelete(storeId: string, categoryId: string): Promise<void> {
+  await db.menu_categories.delete(categoryId);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "menu_category",
+      entityId: categoryId,
+      op: "delete",
+      payload: { id: categoryId, store_id: storeId },
+    }),
+  );
+  void noteLocalWrite(storeId);
 }
 
 export async function queueTableSave(storeId: string, table: Partial<RestaurantTable> & { id: string }): Promise<void> {
   const existing = await db.restaurant_tables.get(table.id);
   const next: LocalTable = {
-    ...(existing ?? ({} as LocalTable)),
+    id: table.id,
+    table_number: "T?",
+    seats: 2,
+    section: null,
+    status: "available",
+    is_active: true,
+    location_id: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    ...(existing ?? {}),
     ...table,
     store_id: storeId,
     updated_at: new Date().toISOString(),
   } as LocalTable;
 
-  // Use makeOp+enqueueOp pattern
   const op = makeOp({
     storeId,
     deviceId: getDeviceId(),

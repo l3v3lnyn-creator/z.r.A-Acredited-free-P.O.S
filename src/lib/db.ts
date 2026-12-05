@@ -39,6 +39,14 @@ export interface LocalMenuItem extends MenuItem {
   store_id: string;
 }
 
+export interface LocalDepartment {
+  id: string;
+  store_id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LocalTable extends RestaurantTable {
   store_id: string;
 }
@@ -274,6 +282,7 @@ export class PosDatabase extends Dexie {
   locations!: Table<LocalLocation, string>;
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
+  departments!: Table<LocalDepartment, string>;
   restaurant_tables!: Table<LocalTable, string>;
   restaurant_orders!: Table<LocalRestaurantOrder, string>;
   restaurant_order_items!: Table<LocalOrderItem, string>;
@@ -326,6 +335,10 @@ export class PosDatabase extends Dexie {
     this.version(4).stores({
       restaurant_orders: "id, store_id, table_id, status, created_at, updated_at, [store_id+status]",
       restaurant_order_items: "id, store_id, order_id, status, product_id, [order_id+status]",
+    });
+    // Departments join the catalogue so products can be edited offline.
+    this.version(5).stores({
+      departments: "id, store_id, name, updated_at",
     });
   }
 }

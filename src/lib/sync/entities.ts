@@ -14,6 +14,7 @@ export const OUTBOX_ENTITIES = [
   "cash_tx",
   "setting",
   "location",
+  "department",
   "restaurant_order",
   "restaurant_order_item",
 ] as const;

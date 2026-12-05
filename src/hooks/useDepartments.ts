@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { getActiveStoreId } from "../lib/activeStore";
+import { newId } from "../lib/db";
+import {
+  queueDepartmentDelete,
+  queueDepartmentSave,
+  readDepartments,
+  refreshDepartments,
+} from "../lib/repo/catalog";
 
 export interface Department {
   id: string;
@@ -9,64 +16,77 @@ export interface Department {
   updated_at?: string;
 }
 
+/**
+ * Local-first departments. Rows render from Dexie immediately (online or not)
+ * and edits are queued for the sync engine.
+ */
 export function useDepartments() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const { data, error: err } = await supabase
-      .from("departments")
-      .select("*")
-      .order("name", { ascending: true });
-
-    if (err) {
-      setError(err.message);
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setDepartments([]);
       setLoading(false);
       return;
     }
-    setDepartments((data as Department[]) ?? []);
+
+    setLoading(true);
+    setError(null);
+    const cached = await readDepartments(storeId);
+    setDepartments(cached);
     setLoading(false);
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    try {
+      await refreshDepartments(storeId);
+      setDepartments(await readDepartments(storeId));
+    } catch (err) {
+      if (cached.length === 0) setError(err instanceof Error ? err.message : "Could not load departments");
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const onChange = () => void load();
+    window.addEventListener("pos:data-changed", onChange);
+    return () => window.removeEventListener("pos:data-changed", onChange);
+  }, [load]);
 
   const addDepartment = useCallback(async (name: string): Promise<{ ok: boolean; error?: string }> => {
+    const storeId = getActiveStoreId();
     const trimmed = name.trim();
     if (!trimmed) return { ok: false, error: "Department name is required" };
+    if (!storeId) return { ok: false, error: "No active store" };
 
-    const { data, error } = await supabase
-      .from("departments")
-      .insert({ name: trimmed })
-      .select("*")
-      .maybeSingle();
-
-    if (error) return { ok: false, error: error.message };
-    if (data) setDepartments((prev) => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
+    const id = newId();
+    await queueDepartmentSave(storeId, { id, name: trimmed });
+    setDepartments((prev) =>
+      [...prev, { id, store_id: storeId, name: trimmed }].sort((a, b) => a.name.localeCompare(b.name)),
+    );
     return { ok: true };
   }, []);
 
   const updateDepartment = useCallback(async (id: string, name: string): Promise<{ ok: boolean; error?: string }> => {
+    const storeId = getActiveStoreId();
     const trimmed = name.trim();
     if (!trimmed) return { ok: false, error: "Department name is required" };
+    if (!storeId) return { ok: false, error: "No active store" };
 
-    const { data, error } = await supabase
-      .from("departments")
-      .update({ name: trimmed, updated_at: new Date().toISOString() })
-      .eq("id", id)
-      .select("*")
-      .maybeSingle();
-
-    if (error) return { ok: false, error: error.message };
-    if (data) setDepartments((prev) => prev.map((d) => (d.id === id ? data : d)).sort((a, b) => a.name.localeCompare(b.name)));
+    await queueDepartmentSave(storeId, { id, name: trimmed });
+    setDepartments((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, name: trimmed } : d)).sort((a, b) => a.name.localeCompare(b.name)),
+    );
     return { ok: true };
   }, []);
 
   const deleteDepartment = useCallback(async (id: string): Promise<{ ok: boolean; error?: string }> => {
-    const { error } = await supabase.from("departments").delete().eq("id", id);
-    if (error) return { ok: false, error: error.message };
+    const storeId = getActiveStoreId();
+    if (!storeId) return { ok: false, error: "No active store" };
+
+    await queueDepartmentDelete(storeId, id);
     setDepartments((prev) => prev.filter((d) => d.id !== id));
     return { ok: true };
   }, []);

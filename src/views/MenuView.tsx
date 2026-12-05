@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { getActiveStoreId } from "../lib/activeStore";
+import { newId } from "../lib/db";
+import {
+  queueMenuCategoryDelete,
+  queueMenuCategorySave,
+  queueMenuItemDelete,
+  queueMenuItemSave,
+  readMenu,
+} from "../lib/repo/catalog";
 import type { VatCategory, MenuCategory, MenuItem, OrderCourse } from "../lib/types";
 import { formatMoney, vatLabel } from "../lib/money";
 import { useMenu } from "../hooks/useMenu";
@@ -217,8 +226,9 @@ export function MenuView({ toasts }: { toasts: Toasts }) {
 }
 
 async function toggleAvailable(item: MenuItem, toasts: Toasts, reload: () => void) {
-  const { error } = await supabase.from("menu_items").update({ is_available: !item.is_available, updated_at: new Date().toISOString() }).eq("id", item.id);
-  if (error) { toasts.error(error.message); return; }
+  const storeId = getActiveStoreId();
+  if (!storeId) { toasts.error("No active store"); return; }
+  await queueMenuItemSave(storeId, { id: item.id, is_available: !item.is_available });
   toasts.success(item.is_available ? `${item.name} hidden from menu` : `${item.name} made available`);
   reload();
 }
@@ -324,18 +334,15 @@ function ImportMenuModal({ items, categories, locationId, toasts, onClose, onSav
     let failed = 0;
     const errors: string[] = [];
     const targetLocationId = locationId && locationId !== "all" ? locationId : null;
+    const storeId = getActiveStoreId();
+    if (!storeId) { setImporting(false); toasts.error("No active store"); return; }
 
     const plus = [...new Set(preview.map((row) => row.plu?.trim()).filter((plu): plu is string => Boolean(plu)))];
-    const existingResult = plus.length > 0
-      ? await supabase.from("menu_items").select("*").in("plu", plus)
-      : { data: [] as MenuItem[], error: null };
 
-    if (existingResult.error) {
-      setImporting(false);
-      setResult({ created: 0, updated: 0, failed: preview.length, errors: [existingResult.error.message] });
-      toasts.error(existingResult.error.message);
-      return;
-    }
+    // Match against the whole local catalogue, not just the filtered view, so
+    // an import updates the same row the cashier already has offline.
+    const allLocal = await readMenu(storeId);
+    const existingItems = allLocal.items;
 
     const existingByPlu = new Map<string, MenuItem>();
     const existingByName = new Map<string, MenuItem>();
@@ -354,11 +361,11 @@ function ImportMenuModal({ items, categories, locationId, toasts, onClose, onSav
     };
 
     for (const item of items) rememberItem(item);
-    for (const item of (existingResult.data as MenuItem[]) ?? []) rememberItem(item);
+    for (const item of existingItems) rememberItem(item);
     const usedPlus = new Set(existingByPlu.keys());
     for (const plu of plus) usedPlus.add(plu);
 
-    const categoryIds = new Map(categories.map((category) => [category.name.trim().toLowerCase(), category.id]));
+    const categoryIds = new Map(allLocal.categories.map((category) => [category.name.trim().toLowerCase(), category.id]));
     const missingCategories = new Map<string, string>();
     for (const row of preview) {
       if (!hasSpreadsheetColumn(row, "category")) continue;
@@ -369,27 +376,17 @@ function ImportMenuModal({ items, categories, locationId, toasts, onClose, onSav
     }
 
     if (missingCategories.size > 0) {
-      let nextSortOrder = Math.max(0, ...categories.map((category) => category.sort_order)) + 1;
-      const newCategories = [...missingCategories.values()].map((name) => ({
-        name,
-        sort_order: nextSortOrder++,
-        is_active: true,
-        location_id: targetLocationId,
-      }));
-      const { data: insertedCategories, error: categoryError } = await supabase
-        .from("menu_categories")
-        .insert(newCategories)
-        .select("id, name");
-
-      if (categoryError) {
-        setImporting(false);
-        setResult({ created: 0, updated: 0, failed: preview.length, errors: [`Could not create categories: ${categoryError.message}`] });
-        toasts.error(categoryError.message);
-        return;
-      }
-
-      for (const category of (insertedCategories as MenuCategory[]) ?? []) {
-        categoryIds.set(category.name.trim().toLowerCase(), category.id);
+      let nextSortOrder = Math.max(0, ...allLocal.categories.map((category) => category.sort_order)) + 1;
+      for (const name of missingCategories.values()) {
+        const id = newId();
+        await queueMenuCategorySave(storeId, {
+          id,
+          name,
+          sort_order: nextSortOrder++,
+          is_active: true,
+          location_id: targetLocationId,
+        });
+        categoryIds.set(name.trim().toLowerCase(), id);
       }
     }
 
@@ -440,28 +437,26 @@ function ImportMenuModal({ items, categories, locationId, toasts, onClose, onSav
       };
 
       if (existing) {
-        const { error } = await supabase.from("menu_items").update(payload).eq("id", existing.id);
-        if (error) {
-          failed++;
-          errors.push(`${name}: ${error.message}`);
-        } else {
+        try {
+          await queueMenuItemSave(storeId, { ...payload, id: existing.id });
           updated++;
           const savedItem = { ...existing, ...payload };
           existingByName.set(name.toLowerCase(), savedItem);
           if (plu) existingByPlu.set(plu, savedItem);
+        } catch (err) {
+          failed++;
+          errors.push(`${name}: ${err instanceof Error ? err.message : "Could not save"}`);
         }
       } else {
-        const { data: inserted, error } = await supabase.from("menu_items").insert(payload).select("*").maybeSingle();
-        if (error) {
-          failed++;
-          errors.push(`${name}: ${error.message}`);
-        } else {
+        try {
+          const id = newId();
+          const saved = await queueMenuItemSave(storeId, { ...payload, id });
           created++;
-          const insertedItem = inserted as MenuItem | null;
-          if (insertedItem) {
-            existingByName.set(name.toLowerCase(), insertedItem);
-            if (insertedItem.plu) existingByPlu.set(insertedItem.plu, insertedItem);
-          }
+          existingByName.set(name.toLowerCase(), saved);
+          if (saved.plu) existingByPlu.set(saved.plu, saved);
+        } catch (err) {
+          failed++;
+          errors.push(`${name}: ${err instanceof Error ? err.message : "Could not save"}`);
         }
       }
     }

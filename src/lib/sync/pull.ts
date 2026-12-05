@@ -47,6 +47,28 @@ async function tombstone(storeId: string, entity: string, entityId: string, dele
   });
 }
 
+/**
+ * True while a local edit for this row is still waiting in the outbox. The
+ * server copy is older than what the cashier just typed, so applying it would
+ * silently undo the edit; the row stays local-first until the op drains.
+ */
+async function hasPendingWrite(entity: string, entityId: string): Promise<boolean> {
+  const ops = await db.outbox.where("entity").equals(entity).toArray();
+  return ops.some(
+    (op) => op.entity_id === entityId && op.status !== "done" && op.status !== "conflict",
+  );
+}
+
+async function hasPendingStock(productId: string): Promise<boolean> {
+  const ops = await db.outbox.where("entity").equals("stock_movement").toArray();
+  return ops.some(
+    (op) =>
+      op.status !== "done" &&
+      op.status !== "conflict" &&
+      String(op.payload?.product_id ?? "") === productId,
+  );
+}
+
 async function upsertInvoices(rows: Row[]): Promise<number> {
   let n = 0;
   for (const row of rows) {
@@ -92,7 +114,7 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
     case "products":
       for (const r of rows) {
         if (r.deleted_at) { await db.products.delete(r.id); await tombstone(storeId, "product", r.id, String(r.deleted_at)); }
-        else await db.products.put(r as never);
+        else if (!(await hasPendingWrite("product", r.id))) await db.products.put(r as never);
       }
       return rows.length;
     case "customers":
@@ -106,13 +128,18 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
     case "menu_categories":
       for (const r of rows) {
         if (r.deleted_at) { await db.menu_categories.delete(r.id); await tombstone(storeId, "menu_category", r.id, String(r.deleted_at)); }
-        else await db.menu_categories.put(r as never);
+        else if (!(await hasPendingWrite("menu_category", r.id))) await db.menu_categories.put(r as never);
       }
       return rows.length;
     case "menu_items":
       for (const r of rows) {
         if (r.deleted_at) { await db.menu_items.delete(r.id); await tombstone(storeId, "menu_item", r.id, String(r.deleted_at)); }
-        else await db.menu_items.put(r as never);
+        else if (!(await hasPendingWrite("menu_item", r.id))) await db.menu_items.put(r as never);
+      }
+      return rows.length;
+    case "departments":
+      for (const r of rows) {
+        if (!(await hasPendingWrite("department", r.id))) await db.departments.put(r as never);
       }
       return rows.length;
     case "restaurant_tables":
@@ -158,7 +185,12 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
       for (const r of rows) await db.locations.put(r as never);
       return rows.length;
     case "stock_levels":
-      for (const r of rows) await db.stock_levels.put(r as never);
+      for (const r of rows) {
+        // Local stock edits travel as stock_movement ops; keep the locally
+        // computed level until those have been applied on the server.
+        if (await hasPendingStock(String(r.product_id ?? ""))) continue;
+        await db.stock_levels.put(r as never);
+      }
       return rows.length;
     case "cash_transactions":
       for (const r of rows) await db.cash_transactions.put(r as never);
