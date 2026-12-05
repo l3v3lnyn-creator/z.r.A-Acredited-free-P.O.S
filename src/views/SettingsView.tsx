@@ -18,6 +18,7 @@ import {
   type ConfigTable,
 } from "../lib/repo/config";
 import { buildDiagnosticsReport } from "../lib/diagnostics";
+import { queueListDelete, queueListSave, refreshListRows } from "../lib/repo/lists";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -388,21 +389,43 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     }
   };
 
-  // Restaurant-specific save/load functions
+  // Restaurant-specific save/load functions. Every list is cached in Dexie and
+  // edited through the outbox, so Settings works on a till with no network.
   const loadRestaurantData = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
     try {
-      const [tgRes, kdRes, crRes, mgRes, pmRes] = await Promise.all([
-        supabase.from("restaurant_table_groups").select("*").order("created_at", { ascending: true }),
-        supabase.from("restaurant_kitchen_displays").select("*").order("created_at", { ascending: true }),
-        supabase.from("restaurant_courses").select("*").order("created_at", { ascending: true }),
-        supabase.from("restaurant_modifier_groups").select("*").order("created_at", { ascending: true }),
-        supabase.from("restaurant_payment_methods").select("*").order("created_at", { ascending: true }),
+      const [tg, kd, cr, mg, pm] = await Promise.all([
+        refreshListRows(storeId, "restaurant_table_groups"),
+        refreshListRows(storeId, "restaurant_kitchen_displays"),
+        refreshListRows(storeId, "restaurant_courses"),
+        refreshListRows(storeId, "restaurant_modifier_groups"),
+        refreshListRows(storeId, "restaurant_payment_methods"),
       ]);
-      if (tgRes.data) setTableGroups(tgRes.data.map((g) => ({ id: g.id, name: g.name, active: g.active !== false })));
-      if (kdRes.data) setKitchenDisplays(kdRes.data.map((d) => ({ id: d.id, name: d.name, ip: d.ip ?? "", active: d.active !== false, courses: Array.isArray(d.courses) ? d.courses : [] })));
-      if (crRes.data) setCourses(crRes.data.map((c) => ({ id: c.id, name: c.name, prepTime: Number(c.prep_time) || 0 })));
-      if (mgRes.data) setModifierGroups(mgRes.data.map((g) => ({ id: g.id, name: g.name, minQty: !!g.min_qty, maxQty: !!g.max_qty })));
-      if (pmRes.data) setPaymentMethods(pmRes.data.map((p) => ({ id: p.id, name: p.name, type: Number(p.type) || 0, openDrawer: !!p.open_drawer, isDefault: !!p.is_default, active: p.active !== false })));
+      setTableGroups(tg.map((g) => ({ id: g.id, name: String(g.name ?? ""), active: g.active !== false })));
+      setKitchenDisplays(
+        kd.map((d) => ({
+          id: d.id,
+          name: String(d.name ?? ""),
+          ip: String(d.ip ?? ""),
+          active: d.active !== false,
+          courses: Array.isArray(d.courses) ? (d.courses as string[]) : [],
+        })),
+      );
+      setCourses(cr.map((c) => ({ id: c.id, name: String(c.name ?? ""), prepTime: Number(c.prep_time) || 0 })));
+      setModifierGroups(
+        mg.map((g) => ({ id: g.id, name: String(g.name ?? ""), minQty: !!g.min_qty, maxQty: !!g.max_qty })),
+      );
+      setPaymentMethods(
+        pm.map((p) => ({
+          id: p.id,
+          name: String(p.name ?? ""),
+          type: Number(p.type) || 0,
+          openDrawer: !!p.open_drawer,
+          isDefault: !!p.is_default,
+          active: p.active !== false,
+        })),
+      );
     } catch (e) {
       console.warn("Restaurant data load failed:", e);
     }
@@ -414,15 +437,14 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setSavingTableGroup(true);
     try {
-      if (editingTableGroup) {
-        const { error } = await supabase.from("restaurant_table_groups").update({ name: tableGroupName, active: tableGroupActive, updated_at: new Date().toISOString() }).eq("id", editingTableGroup.id);
-        if (error) throw error;
-        setTableGroups(tableGroups.map(g => g.id === editingTableGroup.id ? { ...g, name: tableGroupName, active: tableGroupActive } : g));
-      } else {
-        const { data, error } = await supabase.from("restaurant_table_groups").insert({ store_id: storeId, name: tableGroupName, active: tableGroupActive }).select("*").maybeSingle();
-        if (error) throw error;
-        if (data) setTableGroups([...tableGroups, data]);
-      }
+      const saved = await queueListSave(storeId, "restaurant_table_groups", {
+        id: editingTableGroup?.id ?? null,
+        name: tableGroupName,
+        active: tableGroupActive,
+      });
+      const row = { id: saved.id, name: tableGroupName, active: tableGroupActive };
+      if (editingTableGroup) setTableGroups(tableGroups.map((g) => (g.id === saved.id ? row : g)));
+      else setTableGroups([...tableGroups, row]);
       toasts.success(editingTableGroup ? "Table group updated" : "Table group added");
       setTableGroupName(""); setTableGroupActive(true); setEditingTableGroup(null);
     } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save table group"); }
@@ -430,8 +452,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   };
 
   const deleteTableGroup = async (id: string) => {
-    const { error } = await supabase.from("restaurant_table_groups").delete().eq("id", id);
-    if (error) toasts.error(error.message); else { setTableGroups(tableGroups.filter(g => g.id !== id)); toasts.success("Table group deleted"); }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await queueListDelete(storeId, "restaurant_table_groups", id);
+      setTableGroups(tableGroups.filter((g) => g.id !== id));
+      toasts.success("Table group deleted");
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to delete table group"); }
   };
 
   const saveKitchenDisplay = async () => {
@@ -440,15 +467,22 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setSavingKitchenDisplay(true);
     try {
-      if (editingKitchenDisplay) {
-        const { error } = await supabase.from("restaurant_kitchen_displays").update({ name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses, updated_at: new Date().toISOString() }).eq("id", editingKitchenDisplay.id);
-        if (error) throw error;
-        setKitchenDisplays(kitchenDisplays.map(d => d.id === editingKitchenDisplay.id ? { ...d, name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses } : d));
-      } else {
-        const { data, error } = await supabase.from("restaurant_kitchen_displays").insert({ store_id: storeId, name: kitchenDisplayName, ip: kitchenDisplayIP, active: kitchenDisplayActive, courses: kitchenDisplayCourses }).select("*").maybeSingle();
-        if (error) throw error;
-        if (data) setKitchenDisplays([...kitchenDisplays, data]);
-      }
+      const saved = await queueListSave(storeId, "restaurant_kitchen_displays", {
+        id: editingKitchenDisplay?.id ?? null,
+        name: kitchenDisplayName,
+        ip: kitchenDisplayIP,
+        active: kitchenDisplayActive,
+        courses: kitchenDisplayCourses,
+      });
+      const row = {
+        id: saved.id,
+        name: kitchenDisplayName,
+        ip: kitchenDisplayIP,
+        active: kitchenDisplayActive,
+        courses: kitchenDisplayCourses,
+      };
+      if (editingKitchenDisplay) setKitchenDisplays(kitchenDisplays.map((d) => (d.id === saved.id ? row : d)));
+      else setKitchenDisplays([...kitchenDisplays, row]);
       toasts.success(editingKitchenDisplay ? "Kitchen display updated" : "Kitchen display added");
       setKitchenDisplayName(""); setKitchenDisplayIP(""); setKitchenDisplayActive(true); setKitchenDisplayCourses([]); setEditingKitchenDisplay(null);
     } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save kitchen display"); }
@@ -456,8 +490,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   };
 
   const deleteKitchenDisplay = async (id: string) => {
-    const { error } = await supabase.from("restaurant_kitchen_displays").delete().eq("id", id);
-    if (error) toasts.error(error.message); else { setKitchenDisplays(kitchenDisplays.filter(d => d.id !== id)); toasts.success("Kitchen display deleted"); }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await queueListDelete(storeId, "restaurant_kitchen_displays", id);
+      setKitchenDisplays(kitchenDisplays.filter((d) => d.id !== id));
+      toasts.success("Kitchen display deleted");
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to delete kitchen display"); }
   };
 
   const saveCourse = async () => {
@@ -466,15 +505,14 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setSavingCourse(true);
     try {
-      if (editingCourse) {
-        const { error } = await supabase.from("restaurant_courses").update({ name: courseName, prep_time: coursePrepTime, updated_at: new Date().toISOString() }).eq("id", editingCourse.id);
-        if (error) throw error;
-        setCourses(courses.map(c => c.id === editingCourse.id ? { ...c, name: courseName, prepTime: coursePrepTime } : c));
-      } else {
-        const { data, error } = await supabase.from("restaurant_courses").insert({ store_id: storeId, name: courseName, prep_time: coursePrepTime }).select("*").maybeSingle();
-        if (error) throw error;
-        if (data) setCourses([...courses, data]);
-      }
+      const saved = await queueListSave(storeId, "restaurant_courses", {
+        id: editingCourse?.id ?? null,
+        name: courseName,
+        prep_time: coursePrepTime,
+      });
+      const row = { id: saved.id, name: courseName, prepTime: coursePrepTime };
+      if (editingCourse) setCourses(courses.map((c) => (c.id === saved.id ? row : c)));
+      else setCourses([...courses, row]);
       toasts.success(editingCourse ? "Course updated" : "Course added");
       setCourseName(""); setCoursePrepTime(0); setEditingCourse(null);
     } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save course"); }
@@ -482,8 +520,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   };
 
   const deleteCourse = async (id: string) => {
-    const { error } = await supabase.from("restaurant_courses").delete().eq("id", id);
-    if (error) toasts.error(error.message); else { setCourses(courses.filter(c => c.id !== id)); toasts.success("Course deleted"); }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await queueListDelete(storeId, "restaurant_courses", id);
+      setCourses(courses.filter((c) => c.id !== id));
+      toasts.success("Course deleted");
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to delete course"); }
   };
 
   const saveModifierGroup = async () => {
@@ -492,15 +535,20 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setSavingModifierGroup(true);
     try {
-      if (editingModifierGroup) {
-        const { error } = await supabase.from("restaurant_modifier_groups").update({ name: modifierGroupName, min_qty: modifierGroupMinQty, max_qty: modifierGroupMaxQty, updated_at: new Date().toISOString() }).eq("id", editingModifierGroup.id);
-        if (error) throw error;
-        setModifierGroups(modifierGroups.map(g => g.id === editingModifierGroup.id ? { ...g, name: modifierGroupName, minQty: modifierGroupMinQty, maxQty: modifierGroupMaxQty } : g));
-      } else {
-        const { data, error } = await supabase.from("restaurant_modifier_groups").insert({ store_id: storeId, name: modifierGroupName, min_qty: modifierGroupMinQty, max_qty: modifierGroupMaxQty }).select("*").maybeSingle();
-        if (error) throw error;
-        if (data) setModifierGroups([...modifierGroups, data]);
-      }
+      const saved = await queueListSave(storeId, "restaurant_modifier_groups", {
+        id: editingModifierGroup?.id ?? null,
+        name: modifierGroupName,
+        min_qty: modifierGroupMinQty,
+        max_qty: modifierGroupMaxQty,
+      });
+      const row = {
+        id: saved.id,
+        name: modifierGroupName,
+        minQty: modifierGroupMinQty,
+        maxQty: modifierGroupMaxQty,
+      };
+      if (editingModifierGroup) setModifierGroups(modifierGroups.map((g) => (g.id === saved.id ? row : g)));
+      else setModifierGroups([...modifierGroups, row]);
       toasts.success(editingModifierGroup ? "Modifier group updated" : "Modifier group added");
       setModifierGroupName(""); setModifierGroupMinQty(false); setModifierGroupMaxQty(false); setEditingModifierGroup(null);
     } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save modifier group"); }
@@ -508,8 +556,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   };
 
   const deleteModifierGroup = async (id: string) => {
-    const { error } = await supabase.from("restaurant_modifier_groups").delete().eq("id", id);
-    if (error) toasts.error(error.message); else { setModifierGroups(modifierGroups.filter(g => g.id !== id)); toasts.success("Modifier group deleted"); }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await queueListDelete(storeId, "restaurant_modifier_groups", id);
+      setModifierGroups(modifierGroups.filter((g) => g.id !== id));
+      toasts.success("Modifier group deleted");
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to delete modifier group"); }
   };
 
   const savePaymentMethod = async () => {
@@ -518,15 +571,24 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setSavingPaymentMethod(true);
     try {
-      if (editingPaymentMethod) {
-        const { error } = await supabase.from("restaurant_payment_methods").update({ name: paymentMethodName, type: paymentMethodType, open_drawer: paymentMethodOpenDrawer, is_default: paymentMethodDefault, active: paymentMethodActive, updated_at: new Date().toISOString() }).eq("id", editingPaymentMethod.id);
-        if (error) throw error;
-        setPaymentMethods(paymentMethods.map(p => p.id === editingPaymentMethod.id ? { ...p, name: paymentMethodName, type: paymentMethodType, openDrawer: paymentMethodOpenDrawer, isDefault: paymentMethodDefault, active: paymentMethodActive } : p));
-      } else {
-        const { data, error } = await supabase.from("restaurant_payment_methods").insert({ store_id: storeId, name: paymentMethodName, type: paymentMethodType, open_drawer: paymentMethodOpenDrawer, is_default: paymentMethodDefault, active: paymentMethodActive }).select("*").maybeSingle();
-        if (error) throw error;
-        if (data) setPaymentMethods([...paymentMethods, data]);
-      }
+      const saved = await queueListSave(storeId, "restaurant_payment_methods", {
+        id: editingPaymentMethod?.id ?? null,
+        name: paymentMethodName,
+        type: paymentMethodType,
+        open_drawer: paymentMethodOpenDrawer,
+        is_default: paymentMethodDefault,
+        active: paymentMethodActive,
+      });
+      const row = {
+        id: saved.id,
+        name: paymentMethodName,
+        type: paymentMethodType,
+        openDrawer: paymentMethodOpenDrawer,
+        isDefault: paymentMethodDefault,
+        active: paymentMethodActive,
+      };
+      if (editingPaymentMethod) setPaymentMethods(paymentMethods.map((p) => (p.id === saved.id ? row : p)));
+      else setPaymentMethods([...paymentMethods, row]);
       toasts.success(editingPaymentMethod ? "Payment method updated" : "Payment method added");
       setPaymentMethodName(""); setPaymentMethodType(0); setPaymentMethodOpenDrawer(false); setPaymentMethodDefault(false); setPaymentMethodActive(true); setEditingPaymentMethod(null);
     } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to save payment method"); }
@@ -534,8 +596,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   };
 
   const deletePaymentMethod = async (id: string) => {
-    const { error } = await supabase.from("restaurant_payment_methods").delete().eq("id", id);
-    if (error) toasts.error(error.message); else { setPaymentMethods(paymentMethods.filter(p => p.id !== id)); toasts.success("Payment method deleted"); }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    try {
+      await queueListDelete(storeId, "restaurant_payment_methods", id);
+      setPaymentMethods(paymentMethods.filter((p) => p.id !== id));
+      toasts.success("Payment method deleted");
+    } catch (err) { toasts.error(err instanceof Error ? err.message : "Failed to delete payment method"); }
   };
 
   // Call loadRestaurantData after main load
@@ -1015,8 +1082,17 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             ) : (
               <EmptyState title="No ZRA configuration" description="Add your TPIN and DigiTax API key to enable Smart Invoice fiscalisation." action={
                 <button className="btn-primary" onClick={async () => {
-                  const { data, error } = await supabase.from("zra_config").insert({ tpin: "", branch_id: "001", currency: "ZMW", environment: "production", timeout: 30, digitax_environment: "production" }).select("*").maybeSingle();
-                  if (error) toasts.error(error.message); else setZra((data as ZraConfig) ?? null);
+                  const storeId = getActiveStoreId();
+                  if (!storeId) { toasts.error("No active store"); return; }
+                  try {
+                    const saved = await saveConfigRow(storeId, "zra_config", {
+                      tpin: "", branch_id: "001", currency: "ZMW", environment: "production",
+                      timeout: 30, digitax_environment: "production",
+                    });
+                    setZra(saved as unknown as ZraConfig);
+                  } catch (err) {
+                    toasts.error(err instanceof Error ? err.message : "Could not create config");
+                  }
                 }}>Create config</button>
               } />
             )}
@@ -1785,8 +1861,14 @@ function CreateMmConfig({ toasts, onCreate }: { toasts: Toasts; onCreate: (c: Mm
       title="No mobile money configuration"
       description="Create a config to enable USSD push payments."
       action={<button className="btn-primary" onClick={async () => {
-        const { data, error } = await supabase.from("mobile_money_config").insert({ environment: "production" }).select("*").maybeSingle();
-        if (error) toasts.error(error.message); else onCreate((data as MmConfig) ?? null);
+        const storeId = getActiveStoreId();
+        if (!storeId) { toasts.error("No active store"); return; }
+        try {
+          const saved = await saveConfigRow(storeId, "mobile_money_config", { environment: "production" });
+          onCreate(saved as unknown as MmConfig);
+        } catch (err) {
+          toasts.error(err instanceof Error ? err.message : "Could not create config");
+        }
       }}>Create config</button>}
     />
   );

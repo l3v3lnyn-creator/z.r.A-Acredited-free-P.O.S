@@ -1,5 +1,6 @@
 import { db, type LocalInvoice, type LocalOrderItem, type LocalRestaurantOrder } from "../db";
 import { supabase } from "../supabase";
+import { cacheListRow, LIST_TABLES, type ListTable } from "../repo/lists";
 import { sanitizeForWire } from "./wire";
 
 type Row = Record<string, unknown> & {
@@ -206,6 +207,30 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
     case "cash_transactions":
       for (const r of rows) await db.cash_transactions.put(r as never);
       return rows.length;
+    case "restaurant_table_groups":
+    case "restaurant_kitchen_displays":
+    case "restaurant_courses":
+    case "restaurant_modifier_groups":
+    case "restaurant_payment_methods": {
+      const table = key as ListTable;
+      if (!LIST_TABLES.includes(table)) return 0;
+      const pending = await db.outbox
+        .where({ store_id: storeId })
+        .filter((op) => op.entity === "list")
+        .toArray()
+        .then((ops) =>
+          new Set(
+            ops
+              .filter((op) => op.status !== "done" && op.status !== "conflict")
+              .map((op) => op.entity_id),
+          ),
+        );
+      for (const r of rows) {
+        if (pending.has(`${table}:${r.id}`)) continue;
+        await cacheListRow(table, r as Record<string, unknown> & { id: string; store_id: string });
+      }
+      return rows.length;
+    }
     case "company_settings":
     case "other_settings":
     case "printer_settings":

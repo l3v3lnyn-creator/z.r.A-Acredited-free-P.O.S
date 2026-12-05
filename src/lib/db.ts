@@ -28,6 +28,36 @@ export interface LocalStockLevel {
   updated_at: string;
 }
 
+/** One row of a Settings list table (groups, displays, courses, methods). */
+export interface LocalListRow {
+  [key: string]: unknown;
+  id: string;
+  store_id: string;
+  updated_at: string;
+  created_at?: string;
+  name?: string;
+  active?: boolean;
+  sort_order?: number;
+  ip?: string;
+  courses?: string[];
+  prep_time?: number;
+  min_qty?: boolean;
+  max_qty?: boolean;
+  type?: number;
+  open_drawer?: boolean;
+  is_default?: boolean;
+}
+
+/** Cache wrapper so every list table can share one Dexie store. */
+export interface LocalListRecord {
+  /** `${table}:${row.id}` — a single primary key across all list tables. */
+  id: string;
+  table: string;
+  store_id: string;
+  updated_at: string;
+  data: LocalListRow;
+}
+
 export interface LocalStockAdjustment {
   id: string;
   store_id: string;
@@ -304,6 +334,7 @@ export class PosDatabase extends Dexie {
   customers!: Table<LocalCustomer, string>;
   invoices!: Table<LocalInvoice, string>;
   cash_transactions!: Table<LocalCashTransaction, string>;
+  settings_lists!: Table<LocalListRecord, string>;
   settings!: Table<LocalSetting, string>;
   members!: Table<LocalMember, string>;
   outbox!: Table<OutboxOp, string>;
@@ -358,6 +389,10 @@ export class PosDatabase extends Dexie {
     // Adjustment history is cached so the Movements tab works offline too.
     this.version(6).stores({
       stock_adjustments: "id, store_id, product_id, location_id, created_at",
+    });
+    // Settings list tables (groups, displays, courses, methods) share a cache.
+    this.version(7).stores({
+      settings_lists: "id, store_id, table, [store_id+table]",
     });
   }
 }

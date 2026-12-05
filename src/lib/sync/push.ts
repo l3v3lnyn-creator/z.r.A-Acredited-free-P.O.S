@@ -47,6 +47,10 @@ async function applyLocalSuccess(entity: string, entityId: string, result: Serve
     await db.restaurant_orders.update(entityId, { ...patch, sync_state: "synced" });
   } else if (entity === "restaurant_order_item") {
     await db.restaurant_order_items.update(entityId, patch);
+  } else if (entity === "list") {
+    // Cached row id is `${table}:${row.id}`; the op knows the table.
+    const row = await db.settings_lists.get(entityId).catch(() => undefined);
+    if (row) await db.settings_lists.put({ ...row, updated_at: ts, data: { ...row.data, updated_at: ts } });
   }
 }
 
