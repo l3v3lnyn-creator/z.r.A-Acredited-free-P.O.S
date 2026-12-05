@@ -163,7 +163,7 @@ test.describe("offline menu items", () => {
   test("creates a menu item with no network", async ({ page, context }) => {
     await signIn(page, "Front Desk");
     await page.getByRole("button", { name: "Menu", exact: true }).click();
-    await page.getByRole("button", { name: "+ New Item", exact: true }).click();
+    await page.getByRole("button", { name: "+ New Item", exact: true }).first().click();
 
     await page.getByLabel("Menu item name").fill(name);
     await page.getByLabel("Menu item PLU").fill(plu);
