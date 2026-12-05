@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase } from "../lib/supabase";
 import { getActiveStoreId } from "../lib/activeStore";
 import { newId } from "../lib/db";
 import { adjustStock, queueLocationSave, queueProductSave } from "../lib/repo/catalog";
+import { queuePurchaseOrderCreate, queuePurchaseOrderReceive } from "../lib/repo/purchaseOrders";
 import { useInventory, usePurchaseOrders, type InventoryRow, type LocationStockMap } from "../hooks/useInventory";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { formatMoney, formatDate } from "../lib/money";
@@ -946,22 +946,25 @@ function CreatePOModal({ products, locations, toasts, onClose, onSaved }: { prod
   const submit = async () => {
     const valid = lines.filter((l) => l.productId && l.qty > 0);
     if (valid.length === 0) { toasts.error("Add at least one line item"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    const poNumber = `PO-${Date.now().toString().slice(-8)}`;
-    const { data: po, error: poErr } = await supabase.from("purchase_orders").insert({
-      po_number: poNumber, location_id: locationId || null, status: "draft",
-      total, notes: notes.trim() || null,
-    }).select().single();
-    if (poErr) { toasts.error(poErr.message); setSaving(false); return; }
-    const rows = valid.map((l) => ({
-      purchase_order_id: po.id, product_id: l.productId,
-      quantity_ordered: l.qty, quantity_received: 0, unit_cost: l.cost,
-    }));
-    const { error: itemErr } = await supabase.from("purchase_order_items").insert(rows);
-    if (itemErr) { toasts.error(itemErr.message); setSaving(false); return; }
-    setSaving(false);
-    toasts.success("Purchase order created");
-    onSaved();
+    try {
+      const poNumber = `PO-${Date.now().toString().slice(-8)}-${newId().slice(0, 4).toUpperCase()}`;
+      await queuePurchaseOrderCreate(storeId, {
+        poNumber,
+        locationId: locationId || null,
+        notes: notes.trim() || null,
+        total,
+        lines: valid.map((l) => ({ productId: l.productId, quantity: l.qty, unitCost: l.cost })),
+      });
+      setSaving(false);
+      toasts.success("Purchase order created");
+      onSaved();
+    } catch (err) {
+      setSaving(false);
+      toasts.error(err instanceof Error ? err.message : "Could not create purchase order");
+    }
   };
 
   return (
@@ -1014,51 +1017,20 @@ function ViewPOModal({ order, items, products, locations, toasts, onClose, onSav
   const allReceived = items.length > 0 && items.every((it) => (it.quantity_received + (receiving[it.id] ?? 0)) >= it.quantity_ordered);
 
   const doReceive = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    const updates: Promise<{ error: { message: string } | null }>[] = [];
-    const stockAdjRows: Record<string, unknown>[] = [];
-    const stockLevelUpdates: { productId: string; qty: number }[] = [];
-    const productUpdates: { id: string; qty: number }[] = [];
-
-    for (const it of items) {
-      const recv = receiving[it.id] ?? 0;
-      if (recv <= 0) continue;
-      const newReceived = it.quantity_received + recv;
-      updates.push(Promise.resolve(supabase.from("purchase_order_items").update({ quantity_received: newReceived }).eq("id", it.id)).then((r) => ({ error: r.error ? { message: r.error.message } : null })));
-      stockAdjRows.push({
-        product_id: it.product_id, location_id: order.location_id,
-        quantity_change: recv, reason_code: "restock",
-        notes: `PO ${order.po_number}`, reference: order.po_number,
-      });
-      stockLevelUpdates.push({ productId: it.product_id, qty: recv });
-      productUpdates.push({ id: it.product_id, qty: recv });
+    try {
+      // Local-first: updates the PO lines/header and queues one stock movement
+      // per line, so receiving works with no network and syncs on reconnect.
+      await queuePurchaseOrderReceive(storeId, order, items, receiving);
+      setSaving(false);
+      toasts.success(allReceived ? "Order fully received" : "Items received");
+      onSaved();
+    } catch (err) {
+      setSaving(false);
+      toasts.error(err instanceof Error ? err.message : "Could not receive stock");
     }
-
-    for (const u of updates) { const r = await u; if (r.error) { toasts.error(r.error.message); setSaving(false); return; } }
-    if (stockAdjRows.length > 0) {
-      const { error: adjErr } = await supabase.from("stock_adjustments").insert(stockAdjRows);
-      if (adjErr) { toasts.error(adjErr.message); setSaving(false); return; }
-    }
-    for (const s of stockLevelUpdates) {
-      if (!order.location_id) continue;
-      const { data: ex } = await supabase.from("stock_levels").select("*").eq("product_id", s.productId).eq("location_id", order.location_id).maybeSingle();
-      if (ex) await supabase.from("stock_levels").update({ quantity: Number(ex.quantity) + s.qty, updated_at: new Date().toISOString() }).eq("id", ex.id);
-      else await supabase.from("stock_levels").insert({ product_id: s.productId, location_id: order.location_id, quantity: s.qty });
-    }
-    for (const p of productUpdates) {
-      const prod = nameMap.get(p.id);
-      if (!prod) continue;
-      const newQty = (prod.location_qty ?? prod.stock_quantity) + p.qty;
-      await supabase.from("zra_products").update({ stock_quantity: newQty, updated_at: new Date().toISOString() }).eq("id", p.id);
-    }
-
-    const newStatus = allReceived ? "received" : "partially_received";
-    const newTotal = items.reduce((s, it) => s + Number(it.unit_cost) * (it.quantity_received + (receiving[it.id] ?? 0)), 0);
-    await supabase.from("purchase_orders").update({ status: newStatus, total: newTotal, updated_at: new Date().toISOString() }).eq("id", order.id);
-
-    setSaving(false);
-    toasts.success(allReceived ? "Order fully received" : "Items received");
-    onSaved();
   };
 
   return (

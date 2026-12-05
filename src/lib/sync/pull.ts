@@ -1,4 +1,11 @@
-import { db, type LocalInvoice, type LocalOrderItem, type LocalRestaurantOrder } from "../db";
+import {
+  db,
+  type LocalInvoice,
+  type LocalOrderItem,
+  type LocalPurchaseOrder,
+  type LocalPurchaseOrderItem,
+  type LocalRestaurantOrder,
+} from "../db";
 import { supabase } from "../supabase";
 import { cacheListRow, LIST_TABLES, type ListTable } from "../repo/lists";
 import { sanitizeForWire } from "./wire";
@@ -180,6 +187,34 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
           ...(existing ?? {}),
           ...(r as unknown as Partial<LocalOrderItem>),
         } as LocalOrderItem);
+      }
+      return rows.length;
+    case "purchase_orders":
+      for (const r of rows) {
+        // A locally created/received order wins until its ops have drained.
+        if (await hasPendingWrite("purchase_order", r.id)) continue;
+        const existing = await db.purchase_orders.get(r.id);
+        if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
+        await db.purchase_orders.put({
+          ...(existing ?? {}),
+          ...(r as unknown as LocalPurchaseOrder),
+          // PostgREST/jsonb sends numerics as strings; keep the read path typed.
+          total: Number(r.total ?? 0),
+        });
+      }
+      return rows.length;
+    case "purchase_order_items":
+      for (const r of rows) {
+        if (await hasPendingWrite("purchase_order_item", r.id)) continue;
+        const existing = await db.purchase_order_items.get(r.id);
+        if (existing?.updated_at && String(existing.updated_at) > String(r.updated_at ?? "")) continue;
+        await db.purchase_order_items.put({
+          ...(existing ?? {}),
+          ...(r as unknown as LocalPurchaseOrderItem),
+          quantity_ordered: Number(r.quantity_ordered ?? 0),
+          quantity_received: Number(r.quantity_received ?? 0),
+          unit_cost: Number(r.unit_cost ?? 0),
+        });
       }
       return rows.length;
     case "inventory_locations":

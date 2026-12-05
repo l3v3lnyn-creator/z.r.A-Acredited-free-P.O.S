@@ -116,7 +116,17 @@ export async function queuePurchaseOrderCreate(
     payload: { ...order } as unknown as Record<string, unknown>,
   });
 
-  const items: LocalPurchaseOrderItem[] = input.lines.map((line) => ({
+  // purchase_order_items has a unique (purchase_order_id, product_id) index, so
+  // two picks of the same product must become one line.
+  const merged = new Map<string, NewPurchaseOrderLine>();
+  for (const line of input.lines) {
+    const prev = merged.get(line.productId);
+    merged.set(line.productId, prev
+      ? { ...prev, quantity: prev.quantity + line.quantity }
+      : { ...line });
+  }
+
+  const items: LocalPurchaseOrderItem[] = [...merged.values()].map((line) => ({
     id: newId(),
     store_id: storeId,
     purchase_order_id: order.id,
