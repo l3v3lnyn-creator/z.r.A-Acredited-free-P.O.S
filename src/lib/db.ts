@@ -106,6 +106,17 @@ export interface LocalLocationAccessRow {
   updated_at: string;
 }
 
+/** One role's bitmask for one function (see src/lib/permissions.ts). */
+export interface LocalRolePermission {
+  id: string;
+  store_id: string;
+  role: string;
+  function_id: number;
+  function_value: number;
+  created_at: string;
+  updated_at: string;
+}
+
 /** Cached store member used by the Users screen while offline. */
 export interface LocalStoreUser {
   id: string;
@@ -374,6 +385,7 @@ export class PosDatabase extends Dexie {
   location_access_settings!: Table<LocalLocationAccessSetting, string>;
   location_access!: Table<LocalLocationAccessRow, string>;
   store_users!: Table<LocalStoreUser, string>;
+  role_permissions!: Table<LocalRolePermission, string>;
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
   departments!: Table<LocalDepartment, string>;
@@ -453,6 +465,10 @@ export class PosDatabase extends Dexie {
       location_access_settings: "id, store_id, user_id, [store_id+user_id]",
       location_access: "id, store_id, user_id, location_id, [store_id+user_id]",
       store_users: "id, store_id, user_id, email, [store_id+user_id]",
+    });
+    // WnO-style role permissions, cached so access rules work offline.
+    this.version(10).stores({
+      role_permissions: "id, store_id, role, function_id, [store_id+role]",
     });
   }
 }

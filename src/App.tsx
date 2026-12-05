@@ -47,6 +47,8 @@ const KitchenView = lazy(() =>
 import { ToastStack } from "./components/Toast";
 import { useToasts } from "./hooks/useToasts";
 import { useAuth, type Role, type StoreSummary } from "./hooks/useAuth";
+import { useRolePermissions } from "./hooks/useRolePermissions";
+import { canViewTab, hasPrivilege, type PermissionTab } from "./lib/permissions";
 import { Spinner } from "./components/Spinner";
 import { SyncStatus, OfflineBanner } from "./components/SyncStatus";
 import { useTheme } from "./hooks/useTheme";
@@ -158,11 +160,21 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
   const activeStoreId = auth.user!.activeStoreId ?? auth.user!.stores[0].id;
 
   const TAB_META = isHospitality ? HOSPITALITY_TABS : isServiceMode ? RESTAURANT_TABS : RETAIL_TABS;
-  const visibleTabs = TAB_META.filter((t) => ROLE_ACCESS[t.id].includes(auth.user!.role));
+
+  // Role permissions are cached locally, so the same rules apply offline. Until
+  // the cache is read, fall back to the built-in role map so the first paint is
+  // never blocked.
+  const { permissions } = useRolePermissions(activeStoreId);
+  const canOpenTab = (id: Tab) =>
+    permissions
+      ? canViewTab(permissions, auth.user!.role, id as PermissionTab)
+      : ROLE_ACCESS[id].includes(auth.user!.role);
+
+  const visibleTabs = TAB_META.filter((t) => canOpenTab(t.id));
 
   // If current tab is not allowed for this role or not in current mode's tabs, fall back
   const tabExists = TAB_META.some((t) => t.id === tab);
-  const activeTab = tabExists && ROLE_ACCESS[tab].includes(auth.user!.role) ? tab : visibleTabs[0]?.id ?? "register";
+  const activeTab = tabExists && canOpenTab(tab) ? tab : visibleTabs[0]?.id ?? "register";
 
   const mainRef = useRef<HTMLElement | null>(null);
 
@@ -221,7 +233,17 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
             {activeTab === "dashboard" && <DashboardView />}
             {activeTab === "management" && <ManagementView toasts={toasts} />}
             {activeTab === "compliance" && <ComplianceView toasts={toasts} />}
-            {activeTab === "users" && <UsersView toasts={toasts} storeId={activeStoreId} />}
+            {activeTab === "users" && (
+              <UsersView
+                toasts={toasts}
+                storeId={activeStoreId}
+                canManageRoles={
+                  permissions
+                    ? hasPrivilege(permissions, auth.user!.role, "users", "roles")
+                    : auth.user!.role === "admin"
+                }
+              />
+            )}
             {activeTab === "settings" && <SettingsView toasts={toasts} />}
           </Suspense>
         </main>

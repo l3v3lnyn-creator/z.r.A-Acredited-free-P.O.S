@@ -5,6 +5,7 @@ import {
   type LocalPurchaseOrder,
   type LocalPurchaseOrderItem,
   type LocalRestaurantOrder,
+  type LocalRolePermission,
 } from "../db";
 import { supabase } from "../supabase";
 import { cacheListRow, LIST_TABLES, type ListTable } from "../repo/lists";
@@ -248,6 +249,41 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         await db.location_access.put(r as never);
       }
       return rows.length;
+    case "role_permissions": {
+      for (const r of rows) {
+        const sid = String(r.store_id ?? "");
+        const role = String(r.role ?? "");
+        const fid = Number(r.function_id);
+        if (!sid || !role || !Number.isFinite(fid)) continue;
+        // A queued local edit wins until it has reached the server, even when
+        // it is stored under a different local row id.
+        const localPending = await db.outbox
+          .where({ store_id: sid })
+          .filter(
+            (op) =>
+              op.entity === "role_permission" &&
+              op.status !== "done" &&
+              op.status !== "conflict",
+          )
+          .toArray()
+          .then((ops) =>
+            ops.some((op) => {
+              const payload = op.payload as Record<string, unknown>;
+              return String(payload.role) === role && Number(payload.function_id) === fid;
+            }),
+          );
+        if (localPending) continue;
+        await db.role_permissions
+          .where({ store_id: sid, role })
+          .filter((local) => Number(local.function_id) === fid)
+          .delete();
+        await db.role_permissions.put({
+          ...(r as unknown as LocalRolePermission),
+          function_value: Number(r.function_value) || 0,
+        });
+      }
+      return rows.length;
+    }
     case "stock_levels":
       for (const r of rows) {
         // Local stock edits travel as stock_movement ops; keep the locally

@@ -15,6 +15,7 @@ export const OUTBOX_ENTITIES = [
   "setting",
   "location",
   "location_access",
+  "role_permission",
   "department",
   "list",
   "purchase_order",

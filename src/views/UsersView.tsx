@@ -20,6 +20,16 @@ import {
   saveUserLocationAccess,
   type UserLocationAccess,
 } from "../lib/locationAccess";
+import {
+  PERMISSION_FUNCTIONS,
+  ROLES,
+  allMask,
+  readRolePermissions,
+  refreshRolePermissions,
+  saveRolePermissions,
+  type FunctionMasks,
+  type RolePermissions,
+} from "../lib/permissions";
 import type { InventoryLocation } from "../lib/types";
 
 type UserRow = StoreUser;
@@ -50,7 +60,15 @@ async function authHeaders(extra?: Record<string, string>): Promise<Record<strin
   };
 }
 
-export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string }) {
+export function UsersView({
+  toasts,
+  storeId,
+  canManageRoles,
+}: {
+  toasts: Toasts;
+  storeId: string;
+  canManageRoles: boolean;
+}) {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [locations, setLocations] = useState<InventoryLocation[]>([]);
   const [accessByUser, setAccessByUser] = useState<Map<string, UserLocationAccess>>(new Map());
@@ -58,6 +76,7 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [resetting, setResetting] = useState<UserRow | null>(null);
+  const [showRoles, setShowRoles] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -118,10 +137,18 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
             <h2 className="mt-1 font-display text-2xl font-bold tracking-[-0.035em] text-ink-900">User management</h2>
             <p className="mt-1 text-sm text-ink-500">Add staff accounts with individual passwords and role-based access.</p>
           </div>
-          <button className="btn-primary" onClick={() => setShowAdd(true)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-            Add user
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {canManageRoles && (
+              <button className="btn-ghost" onClick={() => setShowRoles(true)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" /><path d="m9 12 2 2 4-4" /></svg>
+                Role permissions
+              </button>
+            )}
+            <button className="btn-primary" onClick={() => setShowAdd(true)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+              Add user
+            </button>
+          </div>
         </div>
 
         {users.length === 0 ? (
@@ -195,6 +222,7 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
         {showAdd && <AddUserModal storeId={storeId} locations={locations} onClose={() => setShowAdd(false)} onDone={load} toasts={toasts} />}
         {editing && <EditUserModal storeId={storeId} user={editing} locations={locations} access={accessByUser.get(editing.id)} onClose={() => setEditing(null)} onDone={load} toasts={toasts} />}
         {resetting && <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} toasts={toasts} />}
+        {showRoles && <RolePermissionsModal storeId={storeId} onClose={() => setShowRoles(false)} toasts={toasts} />}
       </div>
     </div>
   );
@@ -428,6 +456,148 @@ function EditUserModal({ storeId, user, locations, access, onClose, onDone, toas
           <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Save changes</button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+function RolePermissionsModal({ storeId, onClose, toasts }: { storeId: string; onClose: () => void; toasts: Toasts }) {
+  const [role, setRole] = useState<Role>("cashier");
+  const [all, setAll] = useState<RolePermissions | null>(null);
+  const [draft, setDraft] = useState<FunctionMasks>({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const local = await readRolePermissions(storeId);
+      if (!alive) return;
+      setAll(local);
+      setLoading(false);
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        const fresh = await refreshRolePermissions(storeId);
+        if (alive) setAll(fresh);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [storeId]);
+
+  useEffect(() => {
+    if (all) setDraft({ ...all[role] });
+  }, [all, role]);
+
+  const readOnly = role === "admin";
+
+  const toggle = (fnId: number, bit: number) => {
+    if (readOnly) return;
+    setDraft((prev) => ({ ...prev, [fnId]: (prev[fnId] ?? 0) ^ bit }));
+  };
+
+  const toggleAll = (fnId: number, full: number) => {
+    if (readOnly) return;
+    setDraft((prev) => ({ ...prev, [fnId]: (prev[fnId] ?? 0) === full ? 0 : full }));
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await saveRolePermissions(storeId, role, draft);
+      toasts.success(`${ROLE_LABELS[role]} permissions saved`);
+      onClose();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Failed to save permissions");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Role permissions" size="lg">
+      <div className="space-y-4">
+        <div>
+          <label className="label">Role</label>
+          <div className="flex flex-wrap gap-2">
+            {ROLES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRole(r)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  role === r
+                    ? "border-brand-500 bg-brand-50 text-brand-800"
+                    : "border-ink-200 bg-white text-ink-600 hover:border-ink-300"
+                }`}
+              >
+                {ROLE_LABELS[r]}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500">
+            {readOnly
+              ? "Admin always keeps full access so the store can never be locked out."
+              : "Changes are saved on this till first and sync when it reconnects."}
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="flex justify-center py-8 text-ink-400"><Spinner size={22} /></div>
+        ) : (
+          <div className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+            {PERMISSION_FUNCTIONS.map((fn) => {
+              const mask = draft[fn.id] ?? 0;
+              const full = allMask(fn);
+              return (
+                <div key={fn.id} className="rounded-xl border border-ink-200/70 bg-white/60 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-ink-800">{fn.label}</p>
+                      <p className="mt-0.5 text-[11px] text-ink-500">{fn.description}</p>
+                    </div>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => toggleAll(fn.id, full)}
+                        className="rounded-lg border border-ink-200 px-2 py-1 text-[10px] font-semibold text-ink-500 hover:border-ink-300 hover:text-ink-700"
+                      >
+                        {mask === full ? "Clear all" : "Select all"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {fn.privileges.map((p) => (
+                      <label
+                        key={p.key}
+                        className={`flex items-center gap-2 rounded-lg px-1.5 py-1 text-[11px] text-ink-700 ${readOnly ? "" : "hover:bg-ink-900/[0.04]"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={(mask & p.bit) !== 0}
+                          disabled={readOnly}
+                          onChange={() => toggle(fn.id, p.bit)}
+                          className="h-3.5 w-3.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500 disabled:opacity-60"
+                        />
+                        <span>{p.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 border-t border-ink-100 pt-3">
+          <p className="text-[11px] text-ink-500">Cashier and viewer are the most restricted by default.</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button className="btn-primary" onClick={save} disabled={busy || loading || readOnly}>
+              {busy ? <Spinner size={16} /> : null}Save permissions
+            </button>
+          </div>
+        </div>
+      </div>
     </Modal>
   );
 }
