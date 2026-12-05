@@ -3,8 +3,8 @@ import { test, expect, type Page } from "@playwright/test";
 // Smoke tests for the cloud build. Offline behaviour has its own specs
 // (catalog-offline, inventory-offline, restaurant-offline).
 
-const EMAIL = "llmulengachola@gmail.com";
-const PASSWORD = "Lusaka2026!";
+const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
+const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");

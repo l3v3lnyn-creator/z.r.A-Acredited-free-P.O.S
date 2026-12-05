@@ -11,8 +11,8 @@ import { test, expect, type Page } from "@playwright/test";
  * screenshot alone can miss.
  */
 
-const EMAIL = "llmulengachola@gmail.com";
-const PASSWORD = "Lusaka2026!";
+const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
+const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
 
 const OUT_DIR = "C:\\\\Users\\\\CHOLAR\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\dark";
 

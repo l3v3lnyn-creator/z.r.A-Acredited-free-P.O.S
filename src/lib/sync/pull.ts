@@ -207,7 +207,8 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         if (!sid || !userId || !locationId) continue;
         if (await hasPendingWrite("location_access", userId)) continue;
         await db.location_access
-          .where({ store_id: sid, user_id: userId, location_id: locationId })
+          .where({ store_id: sid, user_id: userId })
+          .filter((row) => row.location_id === locationId)
           .delete();
         await db.location_access.put(r as never);
       }

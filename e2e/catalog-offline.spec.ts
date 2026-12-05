@@ -12,8 +12,8 @@ import { test, expect, type Page } from "@playwright/test";
  * Every row is created on the real test store and removed again in afterAll.
  */
 
-const EMAIL = "llmulengachola@gmail.com";
-const PASSWORD = "Lusaka2026!";
+const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
+const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
 const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 const PROJECT_REF = "xphsiaksleeqvnaysmsv";
 const PAT_FILE = "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt";
