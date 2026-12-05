@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { test, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 /**
  * Temporary dark-mode contrast sweep.
@@ -146,9 +146,61 @@ test("dark mode contrast sweep", async ({ page }) => {
   await page.screenshot({ path: path.join(OUT_DIR, "Settings.png") });
   findings.push(...(await audit(page, "Settings")));
 
+  for (const section of ["Printer", "Company", "Other"]) {
+    const card = page.getByRole("button", { name: section, exact: true }).first();
+    if (!(await card.isVisible().catch(() => false))) continue;
+    await card.click();
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: path.join(OUT_DIR, `Settings-${section}.png`) });
+    findings.push(...(await audit(page, `Settings/${section}`)));
+  }
+
+  const productsTab = page.getByRole("button", { name: "Products", exact: true }).first();
+  await productsTab.click();
+  await page.waitForTimeout(800);
+  const newProduct = page.getByRole("button", { name: /new/i }).first();
+  if (await newProduct.isVisible().catch(() => false)) {
+    await newProduct.click();
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: path.join(OUT_DIR, "ProductModal.png") });
+    findings.push(...(await audit(page, "Product modal")));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+  }
+
+  const managementTab = page.getByRole("button", { name: "Management", exact: true }).first();
+  await managementTab.click();
+  await page.waitForTimeout(800);
+  const payInOut = page.getByRole("button", { name: "Pay In / Out", exact: true }).first();
+  if (await payInOut.isVisible().catch(() => false)) {
+    await payInOut.click();
+    await page.waitForTimeout(600);
+    const addPayIn = page.getByRole("button", { name: "+ Pay In", exact: true }).first();
+    if (await addPayIn.isVisible().catch(() => false)) {
+      await addPayIn.click();
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: path.join(OUT_DIR, "CashModal.png") });
+      findings.push(...(await audit(page, "Cash modal")));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(400);
+    }
+  }
+
+  await page.locator('button[aria-label^="Account menu"]').click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(OUT_DIR, "AccountMenu.png") });
+  findings.push(...(await audit(page, "Account menu")));
+  await page.keyboard.press("Escape");
+
   fs.writeFileSync(path.join(OUT_DIR, "audit.json"), JSON.stringify(findings, null, 2));
   console.log(`contrast findings: ${findings.length}`);
   for (const f of findings.slice(0, 40)) {
     console.log(`${f.page} | ${f.ratio} | ${f.color} on ${f.bg} | ${f.tag}.${f.cls} | ${f.text}`);
   }
+
+  // Every visible label should clear a readable ratio on the dark surfaces.
+  expect(
+    findings,
+    `Low-contrast text in dark mode:\n${JSON.stringify(findings.slice(0, 12), null, 2)}`,
+  ).toEqual([]);
 });

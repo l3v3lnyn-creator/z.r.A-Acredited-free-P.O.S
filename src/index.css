@@ -358,6 +358,13 @@ body {
 :root.dark .bg-white\/60,
 :root.dark .bg-white\/70,
 :root.dark .bg-white\/80 { background-color: rgba(255, 255, 255, 0.06); }
+:root.dark .bg-ink-50\/30,
+:root.dark .bg-ink-50\/40,
+:root.dark .bg-ink-50\/50,
+:root.dark .bg-ink-50\/60,
+:root.dark .bg-ink-50\/70,
+:root.dark .bg-ink-50\/80 { background-color: rgba(255, 255, 255, 0.05); }
+:root.dark .bg-ink-200\/60 { background-color: rgba(255, 255, 255, 0.09); }
 :root.dark [class*="bg-[#fffdf9]"] { background-color: #1c1a17; }
 :root.dark [class*="bg-[#fbf9f4]"],
 :root.dark [class*="bg-[#fbf8f1]"] { background-color: #17150f; }
@@ -402,6 +409,109 @@ body {
 :root.dark .receipt-paper .text-ink-500,
 :root.dark .receipt-paper .text-ink-400 { color: #5c574e; }
 :root.dark .receipt-paper .border-ink-300 { border-color: #cec8bb; }
+
+/* Tinted badges, alert rows and out-of-stock cards used the *-50/100 fills.
+ * Left light they were bright slabs in dark mode, and any child copy using
+ * text-ink-900 turned invisible on them. Re-tint them against the dark
+ * surface instead. */
+:root.dark .bg-brand-50 { background-color: rgba(44, 138, 98, 0.18); }
+:root.dark .bg-brand-100 { background-color: rgba(44, 138, 98, 0.28); }
+:root.dark .bg-success-50 { background-color: rgba(16, 185, 129, 0.16); }
+:root.dark .bg-success-100 { background-color: rgba(16, 185, 129, 0.24); }
+:root.dark .bg-warning-50 { background-color: rgba(245, 158, 11, 0.16); }
+:root.dark .bg-warning-100 { background-color: rgba(245, 158, 11, 0.24); }
+:root.dark .bg-error-50 { background-color: rgba(239, 68, 68, 0.16); }
+:root.dark .bg-error-100 { background-color: rgba(239, 68, 68, 0.24); }
+:root.dark .bg-accent-50 { background-color: rgba(184, 138, 68, 0.18); }
+:root.dark .bg-accent-100 { background-color: rgba(184, 138, 68, 0.26); }
+:root.dark .bg-secondary-50 { background-color: rgba(79, 134, 166, 0.18); }
+:root.dark .bg-secondary-100 { background-color: rgba(79, 134, 166, 0.26); }
+:root.dark .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.16); }
+:root.dark .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.24); }
+:root.dark .bg-amber-50 { background-color: rgba(245, 158, 11, 0.16); }
+:root.dark .bg-amber-100 { background-color: rgba(245, 158, 11, 0.24); }
+:root.dark .bg-rose-50 { background-color: rgba(244, 63, 94, 0.16); }
+:root.dark .bg-rose-100 { background-color: rgba(244, 63, 94, 0.24); }
+:root.dark .bg-red-50 { background-color: rgba(239, 68, 68, 0.16); }
+:root.dark .bg-red-100 { background-color: rgba(239, 68, 68, 0.24); }
+:root.dark .bg-sky-50 { background-color: rgba(14, 165, 233, 0.16); }
+:root.dark .bg-sky-100 { background-color: rgba(14, 165, 233, 0.24); }
+:root.dark .bg-blue-50 { background-color: rgba(59, 130, 246, 0.16); }
+:root.dark .bg-blue-100 { background-color: rgba(59, 130, 246, 0.24); }
+
+/* Same fills, but declared with an opacity modifier */
+:root.dark .bg-brand-50\/50,
+:root.dark .bg-brand-50\/60,
+:root.dark .bg-brand-50\/70 { background-color: rgba(44, 138, 98, 0.18); }
+:root.dark .bg-success-50\/40 { background-color: rgba(16, 185, 129, 0.14); }
+:root.dark .bg-accent-50\/50,
+:root.dark .bg-accent-50\/60,
+:root.dark .bg-accent-50\/70 { background-color: rgba(184, 138, 68, 0.18); }
+:root.dark .bg-secondary-50\/50,
+:root.dark .bg-secondary-50\/60 { background-color: rgba(79, 134, 166, 0.18); }
+:root.dark .bg-amber-50\/50,
+:root.dark .bg-amber-50\/60 { background-color: rgba(245, 158, 11, 0.18); }
+:root.dark .bg-rose-50\/60 { background-color: rgba(244, 63, 94, 0.18); }
+
+/* Coloured badges keep a readable tone instead of dark-on-dark */
+:root.dark .text-brand-600 { color: #84d3b0; }
+:root.dark .text-success-600,
+:root.dark .text-success-800,
+:root.dark .text-success-900 { color: #6ee7b7; }
+:root.dark .text-warning-600,
+:root.dark .text-warning-800,
+:root.dark .text-warning-900 { color: #fcd34d; }
+:root.dark .text-error-600,
+:root.dark .text-error-800,
+:root.dark .text-error-900 { color: #fca5a5; }
+:root.dark .text-emerald-600,
+:root.dark .text-emerald-700,
+:root.dark .text-emerald-800,
+:root.dark .text-emerald-900 { color: #6ee7b7; }
+:root.dark .text-amber-600,
+:root.dark .text-amber-700,
+:root.dark .text-amber-800,
+:root.dark .text-amber-900 { color: #fcd34d; }
+:root.dark .text-rose-500,
+:root.dark .text-rose-600,
+:root.dark .text-rose-700,
+:root.dark .text-rose-800,
+:root.dark .text-red-600 { color: #fca5a5; }
+:root.dark .text-sky-700,
+:root.dark .text-sky-800 { color: #7dd3fc; }
+:root.dark .text-blue-600,
+:root.dark .text-blue-700,
+:root.dark .text-blue-900 { color: #93c5fd; }
+
+/* Light gradient fills (kitchen ticket headers, image placeholders) */
+:root.dark [class*="from-success-50"][class*="to-success-100"] {
+  background-image: none;
+  background-color: rgba(16, 185, 129, 0.14);
+}
+:root.dark [class*="from-error-100"][class*="to-error-50"],
+:root.dark [class*="from-error-50"][class*="to-error-100"] {
+  background-image: none;
+  background-color: rgba(239, 68, 68, 0.16);
+}
+:root.dark [class*="from-ink-50"][class*="to-ink-100"] {
+  background-image: none;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+:root.dark [class*="from-brand-50"][class*="to-brand-100"] {
+  background-image: none;
+  background-color: rgba(44, 138, 98, 0.16);
+}
+
+/* Hover counterparts */
+:root.dark .hover\:bg-brand-50\/50:hover,
+:root.dark .hover\:bg-brand-100:hover { background-color: rgba(44, 138, 98, 0.22); }
+:root.dark .hover\:bg-success-100:hover { background-color: rgba(16, 185, 129, 0.22); }
+:root.dark .hover\:bg-accent-50:hover { background-color: rgba(184, 138, 68, 0.2); }
+:root.dark .hover\:bg-secondary-50:hover { background-color: rgba(79, 134, 166, 0.2); }
+:root.dark .hover\:bg-amber-50\/50:hover { background-color: rgba(245, 158, 11, 0.2); }
+:root.dark .hover\:bg-rose-50:hover { background-color: rgba(244, 63, 94, 0.2); }
+:root.dark .hover\:bg-red-50:hover { background-color: rgba(239, 68, 68, 0.2); }
+:root.dark .hover\:bg-blue-100:hover { background-color: rgba(59, 130, 246, 0.22); }
 
 /* Environment theme CSS variables */
 :root {
