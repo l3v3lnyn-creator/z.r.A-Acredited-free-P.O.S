@@ -33,40 +33,62 @@ function managementToken(): string | null {
 async function managementQuery(query: string): Promise<unknown> {
   const pat = managementToken();
   if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ query }),
+      });
+      if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
+      return res.json();
+    } catch (err) {
+      lastError = err;
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+  }
+  throw lastError;
 }
 
-async function signIn(page: Page, navLabel: string): Promise<void> {
+async function signIn(page: Page): Promise<void> {
   await page.goto("/");
   await page.locator('input[type="email"]').fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.locator("form").getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: navLabel, exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator('button[aria-label^="Account menu"]')).toBeVisible({ timeout: 45_000 });
 }
 
 test.describe("offline settings lists", () => {
   const groupName = `E2E Floor ${Date.now().toString().slice(-6)}`;
   const payInNote = `E2E float ${Date.now().toString().slice(-6)}`;
 
+  test.beforeAll(async () => {
+    // Nothing global: the test switches the workspace itself and restores it.
+  });
+
   test.afterAll(async () => {
     await managementQuery(`
       delete from public.restaurant_table_groups where store_id = '${STORE_ID}' and name = '${groupName}';
       delete from public.cash_transactions where store_id = '${STORE_ID}' and description = '${payInNote}';
+      update public.other_settings
+         set business_mode = 'retail', updated_at = now()
+       where store_id = '${STORE_ID}';
     `);
   });
 
   test("adds a table group with no network and syncs when back online", async ({ page, context }) => {
-    await signIn(page, "Products");
+    await signIn(page);
     await page.locator('button[aria-label^="Account menu"]').click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
 
-    await page.getByRole("button", { name: "Table Groups / Floors", exact: true }).click();
+    // Table groups only render in the restaurant workspace; switch if needed.
+    const tableGroupsButton = page.getByRole("button", { name: "Table Groups / Floors", exact: true });
+    if (!(await tableGroupsButton.isVisible().catch(() => false))) {
+      await page.getByRole("button").filter({ hasText: "Table service & kitchen" }).first().click();
+    }
+    await expect(tableGroupsButton).toBeVisible({ timeout: 20_000 });
+    await tableGroupsButton.click();
     const nameInput = page.getByLabel("Group name", { exact: true });
     await expect(nameInput).toBeVisible({ timeout: 20_000 });
 
@@ -93,10 +115,24 @@ test.describe("offline settings lists", () => {
         { timeout: 90_000, intervals: [2_000, 3_000, 5_000] },
       )
       .toBe(1);
+
+    // The environment switch itself must reach the server before the cleanup
+    // resets it, otherwise a late push would put the store back in restaurant.
+    await expect
+      .poll(
+        async () => {
+          const rows = (await managementQuery(
+            `select business_mode from public.other_settings where store_id = '${STORE_ID}' limit 1;`,
+          )) as Array<{ business_mode: string }> | null;
+          return rows?.[0]?.business_mode ?? null;
+        },
+        { timeout: 60_000, intervals: [2_000, 3_000, 5_000] },
+      )
+      .toBe("restaurant");
   });
 
   test("records a pay-in with no network and syncs when back online", async ({ page, context }) => {
-    await signIn(page, "Management");
+    await signIn(page);
     await page.getByRole("button", { name: "Management", exact: true }).click();
     await page.getByRole("button", { name: "Pay In / Out", exact: true }).click();
 
