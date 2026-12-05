@@ -1816,7 +1816,7 @@ function Field({ label, value, onChange, full, secret, placeholder, hint, maxLen
   return (
     <div className={full ? "sm:col-span-2" : ""}>
       <span className="label">{label}</span>
-      <input className="input" type={secret ? "password" : "text"} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} />
+      <input className="input" aria-label={label} type={secret ? "password" : "text"} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} />
       {hint && <p className="mt-1 text-[11px] text-ink-400">{hint}</p>}
     </div>
   );
