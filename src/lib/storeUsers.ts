@@ -73,7 +73,10 @@ export async function listStoreUsers(storeId: string): Promise<StoreUser[]> {
     if (cached.length > 0) return cached;
     throw new Error(error.message);
   }
-  if (!members || members.length === 0) return [];
+  if (!members || members.length === 0) {
+    await db.store_users.where({ store_id: storeId }).delete();
+    return [];
+  }
 
   const ids = members.map((m) => m.user_id as string);
   const { data: profiles, error: profileError } = await supabase

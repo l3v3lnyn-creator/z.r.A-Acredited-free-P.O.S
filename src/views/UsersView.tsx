@@ -200,18 +200,99 @@ export function UsersView({ toasts, storeId }: { toasts: Toasts; storeId: string
   );
 }
 
-function AddUserModal({ storeId, onClose, onDone, toasts }: { storeId: string; onClose: () => void; onDone: () => void; toasts: Toasts }) {
+function LocationAccessPicker({
+  locations,
+  role,
+  allLocations,
+  setAllLocations,
+  selected,
+  setSelected,
+}: {
+  locations: InventoryLocation[];
+  role: Role;
+  allLocations: boolean;
+  setAllLocations: (value: boolean) => void;
+  selected: string[];
+  setSelected: (value: string[]) => void;
+}) {
+  const locked = role === "admin" || role === "manager";
+
+  return (
+    <div className="space-y-2 rounded-xl border border-ink-200/70 bg-ink-50/40 p-3">
+      <div>
+        <p className="text-xs font-semibold text-ink-800">Locations</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">
+          Choose which locations this account can switch to.
+        </p>
+      </div>
+      {locked ? (
+        <p className="rounded-lg bg-white/70 px-3 py-2 text-[11px] text-ink-500">
+          Admins and managers always see all locations.
+        </p>
+      ) : (
+        <>
+          <label className="flex items-center gap-2 text-sm text-ink-700">
+            <input
+              type="checkbox"
+              checked={allLocations}
+              onChange={(e) => setAllLocations(e.target.checked)}
+              className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
+            />
+            All locations
+          </label>
+          {!allLocations && (
+            locations.length === 0 ? (
+              <p className="text-[11px] text-ink-500">No locations yet. Add one in Settings first.</p>
+            ) : (
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-ink-200/60 bg-white/60 p-2">
+                {locations.map((location) => (
+                  <label
+                    key={location.id}
+                    className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-ink-700 hover:bg-ink-900/[0.04]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(location.id)}
+                      onChange={(e) =>
+                        setSelected(
+                          e.target.checked
+                            ? [...selected, location.id]
+                            : selected.filter((id) => id !== location.id),
+                        )
+                      }
+                      className="h-3.5 w-3.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
+                    />
+                    <span className="truncate">{location.name}</span>
+                  </label>
+                ))}
+              </div>
+            )
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function AddUserModal({ storeId, locations, onClose, onDone, toasts }: { storeId: string; locations: InventoryLocation[]; onClose: () => void; onDone: () => void; toasts: Toasts }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("cashier");
+  const [allLocations, setAllLocations] = useState(true);
+  const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      await createStoreUser({ storeId, email, password, fullName, role });
+      const access = {
+        allLocations: role === "admin" || role === "manager" ? true : allLocations,
+        locationIds: allLocations ? [] : selectedLocations,
+      };
+      const created = await createStoreUser({ storeId, email, password, fullName, role });
+      await saveUserLocationAccess(storeId, created.id, access);
       toasts.success("User created");
       onDone();
       onClose();
@@ -221,7 +302,11 @@ function AddUserModal({ storeId, onClose, onDone, toasts }: { storeId: string; o
       // instead of failing, so one person can work across several stores.
       if (/already (registered|exists)|user already/i.test(message)) {
         try {
-          await addExistingUserToStore({ storeId, email, role });
+          const userId = await addExistingUserToStore({ storeId, email, role });
+          await saveUserLocationAccess(storeId, userId, {
+            allLocations: role === "admin" || role === "manager" ? true : allLocations,
+            locationIds: allLocations ? [] : selectedLocations,
+          });
           toasts.success("Existing account added to this store");
           onDone();
           onClose();
@@ -252,6 +337,14 @@ function AddUserModal({ storeId, onClose, onDone, toasts }: { storeId: string; o
             <option value="viewer">Viewer — dashboard only (read-only)</option>
           </select>
         </div>
+        <LocationAccessPicker
+          locations={locations}
+          role={role}
+          allLocations={allLocations}
+          setAllLocations={setAllLocations}
+          selected={selectedLocations}
+          setSelected={setSelectedLocations}
+        />
         <p className="rounded-lg bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-500">
           Already have a login? Enter that email and they are added to this store with the role you pick — the password above is only used for brand-new accounts.
         </p>
@@ -264,18 +357,38 @@ function AddUserModal({ storeId, onClose, onDone, toasts }: { storeId: string; o
   );
 }
 
-function EditUserModal({ storeId, user, onClose, onDone, toasts }: { storeId: string; user: UserRow; onClose: () => void; onDone: () => void; toasts: Toasts }) {
+function EditUserModal({ storeId, user, locations, access, onClose, onDone, toasts }: { storeId: string; user: UserRow; locations: InventoryLocation[]; access?: UserLocationAccess; onClose: () => void; onDone: () => void; toasts: Toasts }) {
   const [fullName, setFullName] = useState(user.full_name);
   const [role, setRole] = useState<Role>(user.role);
   const [isActive, setIsActive] = useState(user.is_active);
+  const [allLocations, setAllLocations] = useState(access?.allLocations ?? true);
+  const [selectedLocations, setSelectedLocations] = useState<string[]>(access?.locationIds ?? []);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    let updateError: string | null = null;
     try {
-      await updateStoreUser({ storeId, userId: user.id, fullName, role, isActive });
-      toasts.success("User updated");
+      // A location assignment can be saved offline even if the profile update
+      // needs the network; the assignment is queued and retried by sync.
+      try {
+        await updateStoreUser({ storeId, userId: user.id, fullName, role, isActive });
+      } catch (err) {
+        updateError = err instanceof Error ? err.message : "Profile update failed";
+      }
+
+      const finalAll = role === "admin" || role === "manager" ? true : allLocations;
+      await saveUserLocationAccess(storeId, user.id, {
+        allLocations: finalAll,
+        locationIds: finalAll ? [] : selectedLocations,
+      });
+
+      if (updateError) {
+        toasts.error(`Location access saved. ${updateError}`);
+      } else {
+        toasts.success("User updated");
+      }
       onDone();
       onClose();
     } catch (err) {
@@ -298,6 +411,14 @@ function EditUserModal({ storeId, user, onClose, onDone, toasts }: { storeId: st
             <option value="viewer">Viewer</option>
           </select>
         </div>
+        <LocationAccessPicker
+          locations={locations}
+          role={role}
+          allLocations={allLocations}
+          setAllLocations={setAllLocations}
+          selected={selectedLocations}
+          setSelected={setSelectedLocations}
+        />
         <div className="flex items-center gap-2">
           <input id="active" type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
           <label htmlFor="active" className="text-sm text-ink-700">Account active</label>
@@ -342,4 +463,9 @@ function ResetPasswordModal({ user, onClose, toasts }: { user: UserRow; onClose:
         <div><label className="label">New password</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} autoFocus /></div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}Reset password</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

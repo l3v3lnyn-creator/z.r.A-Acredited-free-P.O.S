@@ -82,16 +82,21 @@ async function pendingAccessUserIds(storeId: string): Promise<Set<string>> {
 export async function refreshLocationAccess(storeId: string): Promise<void> {
   if (!isOnline()) return;
 
-  const [settingsRes, rowsRes] = await Promise.all([
-    supabase.from("location_access_settings").select("*").eq("store_id", storeId),
-    supabase.from("location_access").select("*").eq("store_id", storeId),
-  ]);
-
-  if (settingsRes.error || rowsRes.error) return;
+  let settings: LocalLocationAccessSetting[] = [];
+  let rows: LocalLocationAccessRow[] = [];
+  try {
+    const [settingsRes, rowsRes] = await Promise.all([
+      supabase.from("location_access_settings").select("*").eq("store_id", storeId),
+      supabase.from("location_access").select("*").eq("store_id", storeId),
+    ]);
+    if (settingsRes.error || rowsRes.error) return;
+    settings = (settingsRes.data ?? []) as LocalLocationAccessSetting[];
+    rows = (rowsRes.data ?? []) as LocalLocationAccessRow[];
+  } catch {
+    return;
+  }
 
   const pending = await pendingAccessUserIds(storeId);
-  const settings = (settingsRes.data ?? []) as LocalLocationAccessSetting[];
-  const rows = (rowsRes.data ?? []) as LocalLocationAccessRow[];
 
   await db.transaction(
     "rw",
