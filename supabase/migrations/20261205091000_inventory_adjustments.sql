@@ -1,25 +1,20 @@
 -- ============================================================================
 -- Offline inventory adjustments
 -- ============================================================================
--- Menu, Products and their departments still wrote straight to PostgREST, so
--- editing the catalogue offline failed with "TypeError: Failed to fetch".
+-- Inventory edits (inline cell edits, Adjust stock, Transfers) used to write
+-- stock_levels / stock_adjustments straight to PostgREST, so they failed with
+-- "TypeError: Failed to fetch" whenever the till was offline.
 --
--- The client now queues the same outbox entities it already uses elsewhere:
+-- They now queue a `stock_movement` op, which already updates
+-- zra_products.stock_quantity and stock_levels through apply_stock_movement.
+-- This migration also stores the human-readable adjustment row (reason, notes,
+-- reference) so the Movements tab keeps its history.
 --
---   * menu_item / menu_category / product  -> full-row upserts + soft delete
---   * department                            -> new entity (departments table)
---   * stock_movement                        -> stock quantity changes
---
--- sync_apply_op_v3 keeps handling restaurant orders and now also handles the
--- catalogue entities, delegating everything else to _v2 untouched.
+-- The function body below is sync_apply_op_v3 from 20261205090000 with one new
+-- stock_movement branch; every other entity behaves exactly as before.
 --
 -- Safe to run more than once.
 -- ============================================================================
-
--- ── 1. Cursor index for departments ────────────────────────────────────────
-
-CREATE INDEX IF NOT EXISTS departments_store_updated_idx
-  ON public.departments (store_id, updated_at, id);
 
 -- ── 2. Push: catalogue entities ────────────────────────────────────────────
 

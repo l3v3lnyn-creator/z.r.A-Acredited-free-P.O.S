@@ -189,6 +189,17 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
         // Local stock edits travel as stock_movement ops; keep the locally
         // computed level until those have been applied on the server.
         if (await hasPendingStock(String(r.product_id ?? ""))) continue;
+        const sid = String(r.store_id ?? "");
+        if (!sid) continue;
+        // The server assigns its own id to levels created by a movement, so
+        // drop any other local row for the same product+location first. Two
+        // rows would be summed by the read path and double the stock.
+        const existing = await db.stock_levels
+          .where({ store_id: sid, product_id: String(r.product_id), location_id: String(r.location_id) })
+          .toArray();
+        for (const row of existing) {
+          if (row.id && row.id !== r.id) await db.stock_levels.delete(row.id);
+        }
         await db.stock_levels.put(r as never);
       }
       return rows.length;

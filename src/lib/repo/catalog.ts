@@ -1,9 +1,10 @@
-import { db, newId, type LocalDepartment, type LocalMenuCategory, type LocalMenuItem, type LocalProduct, type LocalTable } from "../db";
+import { db, newId, type LocalDepartment, type LocalLocation, type LocalMenuCategory, type LocalMenuItem, type LocalProduct, type LocalStockAdjustment, type LocalStockLevel, type LocalTable } from "../db";
 import { getDeviceId } from "../device";
 import { supabase } from "../supabase";
 import { noteLocalWrite } from "../sync/engine";
 import { makeOp, enqueueOp } from "../sync/queue";
 import type { MenuCategory, MenuItem, RestaurantTable, ZraProduct } from "../types";
+import type { AdjustmentReasonCode } from "../types";
 
 function mergeStock(products: LocalProduct[], levels: { product_id: string; quantity: number }[]): ZraProduct[] {
   const byProduct = new Map<string, number>();
@@ -14,6 +15,46 @@ function mergeStock(products: LocalProduct[], levels: { product_id: string; quan
     const qty = byProduct.get(p.id);
     return qty === undefined ? (p as ZraProduct) : ({ ...p, stock_quantity: qty } as ZraProduct);
   });
+}
+
+/**
+ * Products whose stock has an op still waiting in the outbox. Their local level
+ * is newer than the server copy, so refreshes must not overwrite it.
+ */
+async function pendingStockProductIds(): Promise<Set<string>> {
+  const ops = await db.outbox.where("entity").equals("stock_movement").toArray();
+  return new Set(
+    ops
+      .filter((op) => op.status !== "done" && op.status !== "conflict")
+      .map((op) => String(op.payload?.product_id ?? "")),
+  );
+}
+
+/** Row ids with an unsynced local edit for this entity. */
+async function pendingEntityIds(entity: string): Promise<Set<string>> {
+  const ops = await db.outbox.where("entity").equals(entity).toArray();
+  return new Set(
+    ops
+      .filter((op) => op.status !== "done" && op.status !== "conflict")
+      .map((op) => op.entity_id),
+  );
+}
+
+/**
+ * Writes one location's stock level, removing any local row for the same
+ * product+location that used a different id. The server assigns its own id to
+ * levels created by a movement, so without this a pull would leave two rows and
+ * double-count the stock.
+ */
+async function putStockLevel(level: LocalStockLevel): Promise<void> {
+  if (!level.id) return;
+  const existing = await db.stock_levels
+    .where({ store_id: level.store_id, product_id: level.product_id, location_id: level.location_id })
+    .toArray();
+  for (const row of existing) {
+    if (row.id && row.id !== level.id) await db.stock_levels.delete(row.id);
+  }
+  await db.stock_levels.put(level);
 }
 
 export async function readProducts(storeId: string, locationId?: string | null): Promise<ZraProduct[]> {
@@ -42,15 +83,21 @@ export async function refreshProducts(storeId: string): Promise<number> {
   const products = ((prodRes.data ?? []) as ZraProduct[]).map((p) => ({ ...p, store_id: storeId })) as LocalProduct[];
   const locations = ((locRes.data ?? []) as { id: string }[]).map((l) => ({ ...l, store_id: storeId }));
 
+  const pending = await pendingStockProductIds();
   await db.transaction("rw", db.products, db.locations, db.stock_levels, async () => {
     if (products.length > 0) await db.products.bulkPut(products);
-    if (locations.length > 0) await db.locations.bulkPut(locations as any);
-    if (levelRes.data) {
-      await db.stock_levels.bulkPut(
-        (levelRes.data as { id: string; product_id: string; location_id: string; quantity: number; updated_at: string }[]).map(
-          (l) => ({ ...l, store_id: storeId }),
-        ) as any,
-      );
+    if (locations.length > 0) await db.locations.bulkPut(locations as LocalLocation[]);
+    const levels = (levelRes.data ?? []) as Array<{
+      id: string;
+      product_id: string;
+      location_id: string;
+      quantity: number;
+      updated_at: string;
+    }>;
+    for (const level of levels) {
+      // A queued movement is newer than this row; keep the local quantity.
+      if (pending.has(level.product_id)) continue;
+      await putStockLevel({ ...level, quantity: Number(level.quantity), store_id: storeId });
     }
   });
 
@@ -118,6 +165,189 @@ export async function refreshTables(storeId: string): Promise<number> {
 export async function readLocations(storeId: string): Promise<{ id: string; name: string }[]> {
   const rows = await db.locations.where({ store_id: storeId }).toArray();
   return rows.map((l) => ({ id: l.id, name: l.name }));
+}
+
+export async function readLocationsFull(storeId: string): Promise<LocalLocation[]> {
+  const rows = await db.locations.where({ store_id: storeId }).toArray();
+  return rows
+    .filter((l) => l.is_active !== false)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Everything the inventory screen needs, straight from Dexie. */
+export async function readInventory(
+  storeId: string,
+  locationId?: string | null,
+): Promise<{ products: ZraProduct[]; levels: LocalStockLevel[]; locations: LocalLocation[] }> {
+  const [products, levels, locations] = await Promise.all([
+    db.products.where({ store_id: storeId }).toArray(),
+    db.stock_levels.where({ store_id: storeId }).toArray(),
+    readLocationsFull(storeId),
+  ]);
+
+  return {
+    products: products.filter((p) => !p.archive) as ZraProduct[],
+    // Keep the raw rows; the view needs per-location quantities, not just totals.
+    levels: locationId && locationId !== "all"
+      ? levels.filter((l) => l.location_id === locationId)
+      : levels,
+    locations,
+  };
+}
+
+export async function readAdjustments(storeId: string): Promise<LocalStockAdjustment[]> {
+  const rows = await db.stock_adjustments.where({ store_id: storeId }).toArray();
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100);
+}
+
+/**
+ * Best-effort read of the adjustment history. Offline (or on a permission
+ * error) the cached rows are returned instead of failing the whole screen.
+ */
+export async function refreshAdjustments(storeId: string): Promise<LocalStockAdjustment[]> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return readAdjustments(storeId);
+
+  const { data, error } = await supabase
+    .from("stock_adjustments")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  if (error) return readAdjustments(storeId);
+
+  const rows = ((data ?? []) as Array<Omit<LocalStockAdjustment, "store_id">>).map((row) => ({
+    ...row,
+    store_id: storeId,
+    quantity_change: Number(row.quantity_change),
+  }));
+  if (rows.length > 0) await db.stock_adjustments.bulkPut(rows);
+  return readAdjustments(storeId);
+}
+
+export async function queueLocationSave(
+  storeId: string,
+  location: { id: string; name: string; code: string; address?: string | null },
+): Promise<void> {
+  const existing = await db.locations.get(location.id);
+  const now = new Date().toISOString();
+  const next: LocalLocation = {
+    ...(existing ?? {}),
+    id: location.id,
+    store_id: storeId,
+    name: location.name,
+    code: location.code,
+    address: location.address ?? null,
+    is_active: existing?.is_active ?? true,
+    created_at: existing?.created_at ?? now,
+    updated_at: now,
+  } as LocalLocation;
+
+  await db.locations.put(next);
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "location",
+      entityId: next.id,
+      op: existing ? "update" : "insert",
+      payload: { ...next } as Record<string, unknown>,
+    }),
+  );
+  void noteLocalWrite(storeId);
+}
+
+export interface StockAdjustmentInput {
+  productId: string;
+  locationId: string | null;
+  delta: number;
+  reason: AdjustmentReasonCode;
+  notes?: string | null;
+  reference?: string | null;
+}
+
+/**
+ * Applies a stock change locally and queues the ledger movement. The optional
+ * `adjustment` block travels with the op so the server can store the readable
+ * history row (reason, notes, reference) at the same time.
+ */
+export async function adjustStock(storeId: string, input: StockAdjustmentInput): Promise<number> {
+  const delta = Number(input.delta);
+  if (!Number.isFinite(delta) || delta === 0) return 0;
+
+  const now = new Date().toISOString();
+  const adjustmentId = newId();
+  let resulting = 0;
+
+  await db.transaction("rw", db.stock_levels, db.products, db.stock_adjustments, async () => {
+    const product = await db.products.get(input.productId);
+    if (input.locationId) {
+      const level = await db.stock_levels
+        .where({ store_id: storeId, product_id: input.productId, location_id: input.locationId })
+        .first();
+      resulting = Number(level?.quantity ?? 0) + delta;
+      await db.stock_levels.put({
+        id: level?.id ?? newId(),
+        store_id: storeId,
+        product_id: input.productId,
+        location_id: input.locationId,
+        quantity: resulting,
+        updated_at: now,
+      });
+    } else {
+      resulting = Number(product?.stock_quantity ?? 0) + delta;
+    }
+
+    if (product) {
+      await db.products.update(input.productId, {
+        stock_quantity: Number(product.stock_quantity ?? 0) + delta,
+        updated_at: now,
+      });
+    }
+
+    await db.stock_adjustments.put({
+      id: adjustmentId,
+      store_id: storeId,
+      product_id: input.productId,
+      location_id: input.locationId,
+      quantity_change: delta,
+      resulting_quantity: resulting,
+      reason_code: input.reason,
+      notes: input.notes ?? null,
+      reference: input.reference ?? null,
+      created_at: now,
+    });
+  });
+
+  const movementId = newId();
+  await enqueueOp(
+    makeOp({
+      storeId,
+      deviceId: getDeviceId(),
+      entity: "stock_movement",
+      entityId: movementId,
+      op: "insert",
+      payload: {
+        id: movementId,
+        product_id: input.productId,
+        location_id: input.locationId,
+        delta,
+        reason: input.reason,
+        device_id: getDeviceId(),
+        adjustment: {
+          id: adjustmentId,
+          quantity_change: delta,
+          resulting_quantity: resulting,
+          reason_code: input.reason,
+          notes: input.notes ?? null,
+          reference: input.reference ?? null,
+        },
+      },
+    }),
+  );
+  void noteLocalWrite(storeId);
+
+  return resulting;
 }
 
 export async function queueProductUpdate(

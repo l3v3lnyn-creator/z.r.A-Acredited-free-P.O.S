@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { getActiveStoreId } from "../lib/activeStore";
+import { newId } from "../lib/db";
+import { adjustStock, queueLocationSave, queueProductSave } from "../lib/repo/catalog";
 import { useInventory, usePurchaseOrders, type InventoryRow, type LocationStockMap } from "../hooks/useInventory";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { formatMoney, formatDate } from "../lib/money";
@@ -294,32 +297,37 @@ function AllInventory({ products, toasts, locations, stockLevels, onReload }: { 
   const saveField = async (p: InventoryRow, field: EditField, raw: string) => {
     const num = Number(raw);
     if (field !== "plu" && (isNaN(num) || num < 0)) { toasts.error("Enter a valid number"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+
     setLocalEdits((prev) => ({ ...prev, [p.id]: { ...prev[p.id], [field]: raw } }));
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (field === "plu") updates.plu = raw.trim();
-    else updates[field] = num;
-    const { error } = await supabase.from("zra_products").update(updates).eq("id", p.id);
-    if (error) { toasts.error(error.message); setLocalEdits((prev) => { const c = { ...prev }; delete c[p.id]?.[field]; return c; }); return; }
-    if (field === "qty") {
-      const locMap = stockLevels.get(p.id);
-      if (locMap && locMap.size > 0) {
-        const firstLoc = locations[0]?.id;
-        if (firstLoc) {
-          const { data: existing } = await supabase.from("stock_levels").select("*").eq("product_id", p.id).eq("location_id", firstLoc).maybeSingle();
-          if (existing) {
-            await supabase.from("stock_levels").update({ quantity: num, updated_at: new Date().toISOString() }).eq("id", existing.id);
-          } else {
-            await supabase.from("stock_levels").insert({ product_id: p.id, location_id: firstLoc, quantity: num });
-          }
-        }
+    try {
+      if (field === "qty") {
+        // Quantity is a ledger movement, so the same number lands on every
+        // device instead of overwriting the column with a stale absolute value.
+        const locId = locations[0]?.id ?? null;
+        const current = locId
+          ? (stockLevels.get(p.id)?.get(locId) ?? 0)
+          : Number(p.stock_quantity);
+        await adjustStock(storeId, {
+          productId: p.id,
+          locationId: locId,
+          delta: num - current,
+          reason: "count_correction",
+          notes: "Inline edit",
+        });
+      } else {
+        await queueProductSave(
+          storeId,
+          field === "plu" ? { id: p.id, plu: raw.trim() } : { id: p.id, [field]: num } as never,
+        );
       }
-      await supabase.from("stock_adjustments").insert({
-        product_id: p.id, location_id: locations[0]?.id ?? null, quantity_change: num - (p.location_qty ?? p.stock_quantity),
-        resulting_quantity: num, reason_code: "count_correction", notes: "Inline edit",
-      });
+      toasts.success("Updated");
+      onReload();
+    } catch (err) {
+      setLocalEdits((prev) => { const c = { ...prev }; delete c[p.id]?.[field]; return c; });
+      toasts.error(err instanceof Error ? err.message : "Could not update");
     }
-    toasts.success("Updated");
-    onReload();
   };
 
   const filtered = useMemo(() => {
@@ -612,41 +620,25 @@ function AdjustModal({ product, locations, onClose, onSaved, toasts }: { product
   const submit = async () => {
     const qty = Number(change);
     if (!qty || qty === 0) { toasts.error("Enter a quantity to add or remove"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+
     setSaving(true);
-    const currentQty = product.location_qty ?? product.stock_quantity;
-    const resulting = currentQty + qty;
-    const locId = locationId || null;
-
-    if (locId) {
-      const { data: existing } = await supabase.from("stock_levels").select("*").eq("product_id", product.id).eq("location_id", locId).maybeSingle();
-      if (existing) {
-        const newQty = Number(existing.quantity) + qty;
-        const { error } = await supabase.from("stock_levels").update({ quantity: newQty, updated_at: new Date().toISOString() }).eq("id", existing.id);
-        if (error) { toasts.error(error.message); setSaving(false); return; }
-      } else {
-        const { error } = await supabase.from("stock_levels").insert({ product_id: product.id, location_id: locId, quantity: resulting });
-        if (error) { toasts.error(error.message); setSaving(false); return; }
-      }
+    try {
+      await adjustStock(storeId, {
+        productId: product.id,
+        locationId: locationId || null,
+        delta: qty,
+        reason,
+        notes: notes.trim() || null,
+      });
+      setSaving(false);
+      toasts.success("Stock adjusted");
+      onSaved();
+    } catch (err) {
+      setSaving(false);
+      toasts.error(err instanceof Error ? err.message : "Could not adjust stock");
     }
-
-    const { error: adjError } = await supabase.from("stock_adjustments").insert({
-      product_id: product.id, location_id: locId, quantity_change: qty,
-      resulting_quantity: resulting, reason_code: reason, notes: notes.trim() || null,
-    });
-    if (adjError) { toasts.error(adjError.message); setSaving(false); return; }
-
-    const { error: prodError } = await supabase.from("zra_products").update({ stock_quantity: resulting, updated_at: new Date().toISOString() }).eq("id", product.id);
-    if (prodError) { toasts.error(prodError.message); setSaving(false); return; }
-
-    await supabase.from("zra_stock_movements").insert({
-      item_id: product.id, item_code: product.plu,
-      quantity: qty, action: qty >= 0 ? "ADD" : "SUBTRACT",
-      movement_type: "01", resulting_stock: resulting, status: "pending",
-    });
-
-    setSaving(false);
-    toasts.success("Stock adjusted");
-    onSaved();
   };
 
   return (
@@ -812,47 +804,26 @@ function TransferModal({ products, locations, stockLevels, toasts, onClose, onSa
     const n = Number(qty);
     if (!n || n <= 0) { toasts.error("Enter a quantity greater than zero"); return; }
     if (n > availableQty) { toasts.error("Quantity exceeds available stock"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-
-    const { data: fromLevel } = await supabase.from("stock_levels").select("*").eq("product_id", productId).eq("location_id", fromLocId).maybeSingle();
-    const fromCurrent = fromLevel ? Number((fromLevel as StockLevel).quantity) : availableQty;
-    if (fromLevel) {
-      const { error } = await supabase.from("stock_levels").update({ quantity: fromCurrent - n, updated_at: new Date().toISOString() }).eq("id", (fromLevel as StockLevel).id);
-      if (error) { toasts.error(error.message); setSaving(false); return; }
-    } else {
-      const { error } = await supabase.from("stock_levels").insert({ product_id: productId, location_id: fromLocId, quantity: fromCurrent - n });
-      if (error) { toasts.error(error.message); setSaving(false); return; }
-    }
-
-    const { data: toLevel } = await supabase.from("stock_levels").select("*").eq("product_id", productId).eq("location_id", toLocId).maybeSingle();
-    if (toLevel) {
-      const newQty = Number((toLevel as StockLevel).quantity) + n;
-      const { error } = await supabase.from("stock_levels").update({ quantity: newQty, updated_at: new Date().toISOString() }).eq("id", (toLevel as StockLevel).id);
-      if (error) { toasts.error(error.message); setSaving(false); return; }
-    } else {
-      const { error } = await supabase.from("stock_levels").insert({ product_id: productId, location_id: toLocId, quantity: n });
-      if (error) { toasts.error(error.message); setSaving(false); return; }
-    }
 
     const fromLoc = locations.find((l) => l.id === fromLocId);
     const toLoc = locations.find((l) => l.id === toLocId);
     const noteText = notes.trim() || `Transfer from ${fromLoc?.name ?? "?"} to ${toLoc?.name ?? "?"}`;
+    const reference = `TRANSFER-${Date.now().toString().slice(-6)}`;
 
-    const { error: outErr } = await supabase.from("stock_adjustments").insert({
-      product_id: productId, location_id: fromLocId, quantity_change: -n,
-      reason_code: "transfer_out", notes: noteText, reference: `TRANSFER-${Date.now().toString().slice(-6)}`,
-    });
-    if (outErr) { toasts.error(outErr.message); setSaving(false); return; }
-
-    const { error: inErr } = await supabase.from("stock_adjustments").insert({
-      product_id: productId, location_id: toLocId, quantity_change: n,
-      reason_code: "transfer_in", notes: noteText, reference: `TRANSFER-${Date.now().toString().slice(-6)}`,
-    });
-    if (inErr) { toasts.error(inErr.message); setSaving(false); return; }
-
-    setSaving(false);
-    toasts.success(`Transferred ${n} units to ${toLoc?.name ?? "destination"}`);
-    onSaved();
+    try {
+      // Two ledger movements keep both locations correct and syncable.
+      await adjustStock(storeId, { productId, locationId: fromLocId, delta: -n, reason: "transfer_out", notes: noteText, reference });
+      await adjustStock(storeId, { productId, locationId: toLocId, delta: n, reason: "transfer_in", notes: noteText, reference });
+      setSaving(false);
+      toasts.success(`Transferred ${n} units to ${toLoc?.name ?? "destination"}`);
+      onSaved();
+    } catch (err) {
+      setSaving(false);
+      toasts.error(err instanceof Error ? err.message : "Could not transfer stock");
+    }
   };
 
   return (
@@ -1156,12 +1127,23 @@ function Locations({ locations, toasts, onReload }: { locations: InventoryLocati
 
   const add = async () => {
     if (!name.trim() || !code.trim()) { toasts.error("Name and code are required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
-    const { error } = await supabase.from("inventory_locations").insert({ name: name.trim(), code: code.trim().toUpperCase(), address: address.trim() || null });
-    setSaving(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success("Location added");
-    setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
+    try {
+      await queueLocationSave(storeId, {
+        id: newId(),
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        address: address.trim() || null,
+      });
+      toasts.success("Location added");
+      setName(""); setCode(""); setAddress(""); setAdding(false); onReload();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not add location");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

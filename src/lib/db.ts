@@ -10,6 +10,7 @@ import type {
   OrderItem,
   ZraInvoice,
   CashTransaction,
+  AdjustmentReasonCode,
 } from "./types";
 
 export type SyncState = "pending" | "synced" | "failed" | "conflict";
@@ -25,6 +26,19 @@ export interface LocalStockLevel {
   location_id: string;
   quantity: number;
   updated_at: string;
+}
+
+export interface LocalStockAdjustment {
+  id: string;
+  store_id: string;
+  product_id: string;
+  location_id: string | null;
+  quantity_change: number;
+  resulting_quantity: number | null;
+  reason_code: AdjustmentReasonCode;
+  notes: string | null;
+  reference: string | null;
+  created_at: string;
 }
 
 export interface LocalLocation extends InventoryLocation {
@@ -279,6 +293,7 @@ export interface TombstoneRow {
 export class PosDatabase extends Dexie {
   products!: Table<LocalProduct, string>;
   stock_levels!: Table<LocalStockLevel, string>;
+  stock_adjustments!: Table<LocalStockAdjustment, string>;
   locations!: Table<LocalLocation, string>;
   menu_categories!: Table<LocalMenuCategory, string>;
   menu_items!: Table<LocalMenuItem, string>;
@@ -339,6 +354,10 @@ export class PosDatabase extends Dexie {
     // Departments join the catalogue so products can be edited offline.
     this.version(5).stores({
       departments: "id, store_id, name, updated_at",
+    });
+    // Adjustment history is cached so the Movements tab works offline too.
+    this.version(6).stores({
+      stock_adjustments: "id, store_id, product_id, location_id, created_at",
     });
   }
 }

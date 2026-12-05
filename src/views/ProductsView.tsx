@@ -6,6 +6,7 @@ import {
   firstActiveLocationId as findFirstActiveLocation,
   queueProductDelete,
   queueProductSave,
+  readLocations,
   readProducts,
   setProductStock,
 } from "../lib/repo/catalog";
@@ -445,8 +446,9 @@ function ImportProductsModal({ toasts, onClose, onSaved, onImported }: {
   const [locationId, setLocationId] = useState("");
 
   useEffect(() => {
-    supabase.from("inventory_locations").select("id, name").eq("is_active", true).order("name", { ascending: true }).then(({ data }) => {
-      const locs = (data as { id: string; name: string }[]) ?? [];
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
+    void readLocations(storeId).then((locs) => {
       setLocations(locs);
       if (locs.length > 0) setLocationId(locs[0].id);
     });
