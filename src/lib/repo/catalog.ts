@@ -1,4 +1,4 @@
-import { db, newId, type LocalDepartment, type LocalMenuItem, type LocalProduct, type LocalTable } from "../db";
+import { db, newId, type LocalDepartment, type LocalMenuCategory, type LocalMenuItem, type LocalProduct, type LocalTable } from "../db";
 import { getDeviceId } from "../device";
 import { supabase } from "../supabase";
 import { noteLocalWrite } from "../sync/engine";
@@ -363,7 +363,6 @@ export async function queueMenuItemSave(storeId: string, item: Partial<MenuItem>
   const existing = await db.menu_items.get(item.id);
   const now = new Date().toISOString();
   const next: LocalMenuItem = {
-    id: item.id,
     name: "Item",
     description: null,
     price: 0,
@@ -382,9 +381,9 @@ export async function queueMenuItemSave(storeId: string, item: Partial<MenuItem>
     location_id: null,
     zra_product_id: null,
     created_at: now,
-    updated_at: now,
     ...(existing ?? {}),
     ...item,
+    id: item.id,
     store_id: storeId,
     updated_at: now,
   } as LocalMenuItem;
@@ -428,15 +427,14 @@ export async function queueMenuCategorySave(
   const existing = await db.menu_categories.get(category.id);
   const now = new Date().toISOString();
   const next: LocalMenuCategory = {
-    id: category.id,
     name: "Category",
     sort_order: 0,
     is_active: true,
     location_id: null,
     created_at: now,
-    updated_at: now,
     ...(existing ?? {}),
     ...category,
+    id: category.id,
     store_id: storeId,
     updated_at: now,
   } as LocalMenuCategory;
@@ -473,20 +471,20 @@ export async function queueMenuCategoryDelete(storeId: string, categoryId: strin
 
 export async function queueTableSave(storeId: string, table: Partial<RestaurantTable> & { id: string }): Promise<void> {
   const existing = await db.restaurant_tables.get(table.id);
+  const now = new Date().toISOString();
   const next: LocalTable = {
-    id: table.id,
     table_number: "T?",
     seats: 2,
     section: null,
     status: "available",
     is_active: true,
     location_id: null,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    created_at: now,
     ...(existing ?? {}),
     ...table,
+    id: table.id,
     store_id: storeId,
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   } as LocalTable;
 
   const op = makeOp({

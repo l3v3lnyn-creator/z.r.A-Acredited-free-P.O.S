@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { getActiveStoreId } from "../lib/activeStore";
+import { newId } from "../lib/db";
+import {
+  firstActiveLocationId as findFirstActiveLocation,
+  queueProductDelete,
+  queueProductSave,
+  readProducts,
+  setProductStock,
+} from "../lib/repo/catalog";
 import type { VatCategory, ZraProduct } from "../lib/types";
 import { formatMoney, vatLabel } from "../lib/money";
 import { useProducts } from "../hooks/useProducts";
@@ -226,6 +235,10 @@ function ProductForm({ product, onClose, onSaved, toasts, locationId, isRestaura
   const [showDeptManager, setShowDeptManager] = useState(false);
 
   const handleImageUpload = async (file: File) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toasts.error("Connect to the internet to upload images. Everything else saves offline.");
+      return;
+    }
     setUploading(true);
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
     const path = `${crypto.randomUUID()}.${ext}`;
@@ -239,44 +252,39 @@ function ProductForm({ product, onClose, onSaved, toasts, locationId, isRestaura
 
   const submit = async () => {
     if (!name.trim() || !plu.trim()) { toasts.error("Name and PLU are required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
     const payload = {
       name: name.trim(), plu: plu.trim(), bar_code: barcode.trim() || null,
       department: department.trim() || null, selling_incl: Number(price) || 0,
-      stock_quantity: Number(stock) || 0, vat_cat: vatCat, reorder_point: Number(reorderPoint) || 0, min_stock: Number(minStock) || 0, max_stock: Number(maxStock) || 0, cost_price: Number(costPrice) || 0, type: "singleItem",
+      vat_cat: vatCat, reorder_point: Number(reorderPoint) || 0, min_stock: Number(minStock) || 0, max_stock: Number(maxStock) || 0, cost_price: Number(costPrice) || 0, type: "singleItem",
       country_of_origin: product?.country_of_origin ?? "ZM", item_ty_cd: "2",
       pkg_unit_cd: "NT", qty_unit_cd: "UOS",
       tax_ty_cd: vatCat === "STANDARD_RATED" ? "A" : "D", use_yn: "Y",
       archive: false, zra_registered: product?.zra_registered ?? false,
       image_url: imageUrl || null,
-      item_status: product?.item_status ?? "PENDING", updated_at: new Date().toISOString(),
+      item_status: product?.item_status ?? "PENDING",
     };
-    let productId: string | undefined = product?.id;
-    let err;
-    if (product) ({ error: err } = await supabase.from("zra_products").update(payload).eq("id", product.id));
-    else {
-      const { data: inserted, error: insErr } = await supabase.from("zra_products").insert({ ...payload, localid: crypto.randomUUID() }).select("id").maybeSingle();
-      err = insErr;
-      productId = (inserted as { id: string } | null)?.id;
-    }
-    if (err) { setSaving(false); toasts.error(err.message); return; }
+    try {
+      const productId = product?.id ?? newId();
+      await queueProductSave(storeId, { ...payload, id: productId });
 
-    if (productId) {
-      const targetLocId = locationId && locationId !== "all" ? locationId : await firstActiveLocationId();
+      // Stock is a ledger movement (same path sales use), so the quantity is
+      // correct on every device instead of an absolute column overwrite.
+      const targetLocId =
+        locationId && locationId !== "all" ? locationId : await findFirstActiveLocation(storeId);
       if (targetLocId) {
-        const qty = Number(stock) || 0;
-        const { data: existing } = await supabase.from("stock_levels").select("id").eq("product_id", productId).eq("location_id", targetLocId).maybeSingle();
-        if (existing) {
-          await supabase.from("stock_levels").update({ quantity: qty, updated_at: new Date().toISOString() }).eq("id", (existing as { id: string }).id);
-        } else {
-          await supabase.from("stock_levels").insert({ product_id: productId, location_id: targetLocId, quantity: qty });
-        }
+        await setProductStock(storeId, productId, targetLocId, Number(stock) || 0);
       }
-    }
 
-    setSaving(false);
-    toasts.success(product ? `${isRestaurant ? "Menu item" : "Product"} updated` : `${isRestaurant ? "Menu item" : "Product"} created`);
-    onSaved();
+      toasts.success(product ? `${isRestaurant ? "Menu item" : "Product"} updated` : `${isRestaurant ? "Menu item" : "Product"} created`);
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not save product");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddDept = async () => {
@@ -301,9 +309,9 @@ function ProductForm({ product, onClose, onSaved, toasts, locationId, isRestaura
             </div>
           </div>
         </div>
-        <div className="sm:col-span-2"><span className="label">Name *</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
-        <div><span className="label">PLU *</span><input className="input" value={plu} onChange={(e) => setPlu(e.target.value)} /></div>
-        <div><span className="label">Barcode</span><input className="input" value={barcode} onChange={(e) => setBarcode(e.target.value)} /></div>
+        <div className="sm:col-span-2"><span className="label">Name *</span><input className="input" aria-label="Product name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <div><span className="label">PLU *</span><input className="input" aria-label="Product PLU" value={plu} onChange={(e) => setPlu(e.target.value)} /></div>
+        <div><span className="label">Barcode</span><input className="input" aria-label="Product barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} /></div>
         <div>
   <div className="flex items-center justify-between">
     <span className="label">{isRestaurant ? "Category" : "Department"}</span>
@@ -344,8 +352,8 @@ function ProductForm({ product, onClose, onSaved, toasts, locationId, isRestaura
   )}
 </div>
         <div><span className="label">VAT category</span><select className="input" value={vatCat} onChange={(e) => setVatCat(e.target.value as VatCategory)}>{VAT_CATEGORIES.map((v) => <option key={v} value={v}>{vatLabel(v)}</option>)}</select></div>
-        <div><span className="label">Price incl. VAT (ZMW)</span><input className="input" type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
-        <div><span className="label">Stock quantity</span><input className="input" type="number" step="1" value={stock} onChange={(e) => setStock(e.target.value)} /></div>
+        <div><span className="label">Price incl. VAT (ZMW)</span><input className="input" aria-label="Product price" type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+        <div><span className="label">Stock quantity</span><input className="input" aria-label="Product stock" type="number" step="1" value={stock} onChange={(e) => setStock(e.target.value)} /></div>
         <div><span className="label">Cost price (ZMW)</span><input className="input" type="number" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} /></div>
         <div><span className="label">Reorder point</span><input className="input" type="number" step="1" value={reorderPoint} onChange={(e) => setReorderPoint(e.target.value)} /></div>
         <div><span className="label">Min stock</span><input className="input" type="number" step="1" value={minStock} onChange={(e) => setMinStock(e.target.value)} /></div>
@@ -362,12 +370,18 @@ function ProductForm({ product, onClose, onSaved, toasts, locationId, isRestaura
 function DeleteConfirm({ product, toasts, onClose, onDeleted, isRestaurant }: { product: ZraProduct; toasts: Toasts; onClose: () => void; onDeleted: () => void; isRestaurant: boolean }) {
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setBusy(true);
-    const { error } = await supabase.from("zra_products").delete().eq("id", product.id);
-    setBusy(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`"${product.name}" deleted`);
-    onDeleted();
+    try {
+      await queueProductDelete(storeId, product.id);
+      toasts.success(`"${product.name}" deleted`);
+      onDeleted();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not delete product");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Modal open onClose={onClose} title={`Delete ${isRestaurant ? "menu item" : "product"}`} size="sm">
@@ -381,11 +395,6 @@ function DeleteConfirm({ product, toasts, onClose, onDeleted, isRestaurant }: { 
       </div>
     </Modal>
   );
-}
-
-async function firstActiveLocationId(): Promise<string | null> {
-  const { data } = await supabase.from("inventory_locations").select("id").eq("is_active", true).order("name", { ascending: true }).limit(1);
-  return (data as { id: string }[])?.[0]?.id ?? null;
 }
 
 async function exportProducts(products: ZraProduct[]) {
@@ -466,21 +475,13 @@ function ImportProductsModal({ toasts, onClose, onSaved, onImported }: {
     let updated = 0;
     let failed = 0;
     const errors: string[] = [];
+    const storeId = getActiveStoreId();
+    if (!storeId) { setImporting(false); toasts.error("No active store"); return; }
 
-    const plus = [...new Set(preview.map((row) => row.plu?.trim()).filter((plu): plu is string => Boolean(plu)))];
-    const existingResult = plus.length > 0
-      ? await supabase.from("zra_products").select("*").in("plu", plus)
-      : { data: [] as ZraProduct[], error: null };
-
-    if (existingResult.error) {
-      setImporting(false);
-      setResult({ created: 0, updated: 0, failed: preview.length, errors: [existingResult.error.message] });
-      toasts.error(existingResult.error.message);
-      return;
-    }
-
+    // Work entirely from the local catalogue; the rows sync afterwards.
+    const localProducts = await readProducts(storeId);
     const existingByPlu = new Map<string, ZraProduct>();
-    for (const product of (existingResult.data as ZraProduct[]) ?? []) existingByPlu.set(product.plu, product);
+    for (const product of localProducts) existingByPlu.set(product.plu, product);
 
     for (let index = 0; index < preview.length; index++) {
       const row = preview[index];
@@ -507,7 +508,6 @@ function ImportProductsModal({ toasts, onClose, onSaved, onImported }: {
         bar_code: hasSpreadsheetColumn(row, "barcode") ? row.barcode?.trim() || null : existing?.bar_code ?? null,
         department: hasSpreadsheetColumn(row, "department") ? row.department?.trim() || null : existing?.department ?? null,
         selling_incl: parseSpreadsheetNumber(row.price, Number(existing?.selling_incl ?? 0)),
-        stock_quantity: stock,
         cost_price: parseSpreadsheetNumber(row.cost_price, Number(existing?.cost_price ?? 0)),
         reorder_point: parseSpreadsheetInteger(row.reorder_point, Number(existing?.reorder_point ?? 0)),
         min_stock: parseSpreadsheetInteger(row.min_stock, Number(existing?.min_stock ?? 0)),
@@ -521,53 +521,20 @@ function ImportProductsModal({ toasts, onClose, onSaved, onImported }: {
         tax_ty_cd: vatCat === "STANDARD_RATED" ? "A" : "D",
         use_yn: existing?.use_yn ?? "Y",
         archive: false,
-        updated_at: new Date().toISOString(),
       };
 
-      let error;
-      let productId: string | undefined = existing?.id;
+      try {
+        const productId = existing?.id ?? newId();
+        const saved = await queueProductSave(storeId, { ...payload, id: productId });
+        if (existing) updated++; else created++;
+        existingByPlu.set(plu, { ...existing, ...saved, ...payload } as ZraProduct);
 
-      if (existing) {
-        ({ error } = await supabase.from("zra_products").update(payload).eq("id", existing.id));
-        if (error) {
-          failed++;
-          errors.push(`${name}: ${error.message}`);
-        } else {
-          updated++;
-          existingByPlu.set(plu, { ...existing, ...payload });
+        if (stockProvided || !existing) {
+          await setProductStock(storeId, productId, locationId, stockProvided ? stock : 0);
         }
-      } else {
-        const { data: inserted, error: insertError } = await supabase
-          .from("zra_products")
-          .insert({ ...payload, zra_registered: false, item_status: "PENDING", localid: crypto.randomUUID() })
-          .select("*")
-          .maybeSingle();
-        error = insertError;
-        if (error) {
-          failed++;
-          errors.push(`${name}: ${error.message}`);
-        } else {
-          created++;
-          const insertedProduct = inserted as ZraProduct | null;
-          productId = insertedProduct?.id;
-          if (insertedProduct) existingByPlu.set(plu, insertedProduct);
-        }
-      }
-
-      if (!error && productId && (stockProvided || !existing)) {
-        const quantity = stockProvided ? stock : 0;
-        const { data: stockLevel } = await supabase
-          .from("stock_levels")
-          .select("id")
-          .eq("product_id", productId)
-          .eq("location_id", locationId)
-          .maybeSingle();
-
-        if (stockLevel) {
-          await supabase.from("stock_levels").update({ quantity, updated_at: new Date().toISOString() }).eq("id", (stockLevel as { id: string }).id);
-        } else {
-          await supabase.from("stock_levels").insert({ product_id: productId, location_id: locationId, quantity });
-        }
+      } catch (err) {
+        failed++;
+        errors.push(`${name}: ${err instanceof Error ? err.message : "Could not save"}`);
       }
     }
 

@@ -554,6 +554,10 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
   const [saving, setSaving] = useState(false);
 
   const handleImageUpload = async (file: File) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toasts.error("Connect to the internet to upload images. Everything else saves offline.");
+      return;
+    }
     setUploading(true);
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
     const path = `${crypto.randomUUID()}.${ext}`;
@@ -567,6 +571,8 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
 
   const submit = async () => {
     if (!name.trim() || !plu.trim()) { toasts.error("Name and PLU are required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
     const locId = locationId && locationId !== "all" ? locationId : null;
     const payload = {
@@ -576,15 +582,16 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
       default_course: defaultCourse, allergens: allergens.trim() || null,
       calories: calories ? Number(calories) : null, is_available: item?.is_available ?? true,
       sort_order: item?.sort_order ?? 0, location_id: item?.location_id ?? locId,
-      updated_at: new Date().toISOString(),
     };
-    let err;
-    if (item) ({ error: err } = await supabase.from("menu_items").update(payload).eq("id", item.id));
-    else ({ error: err } = await supabase.from("menu_items").insert(payload));
-    setSaving(false);
-    if (err) { toasts.error(err.message); return; }
-    toasts.success(item ? "Menu item updated" : "Menu item created");
-    onSaved();
+    try {
+      await queueMenuItemSave(storeId, { ...payload, id: item?.id ?? newId() });
+      toasts.success(item ? "Menu item updated" : "Menu item created");
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not save menu item");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -603,9 +610,9 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
             </div>
           </div>
         </div>
-        <div className="sm:col-span-2"><span className="label">Name *</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
-        <div className="sm:col-span-2"><span className="label">Description</span><textarea className="input min-h-[60px] resize-none" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Short description for kitchen and display" /></div>
-        <div><span className="label">PLU *</span><input className="input" value={plu} onChange={(e) => setPlu(e.target.value)} placeholder="e.g. M001" /></div>
+        <div className="sm:col-span-2"><span className="label">Name *</span><input className="input" aria-label="Menu item name" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
+        <div className="sm:col-span-2"><span className="label">Description</span><textarea className="input min-h-[60px] resize-none" aria-label="Menu item description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Short description for kitchen and display" /></div>
+        <div><span className="label">PLU *</span><input className="input" aria-label="Menu item PLU" value={plu} onChange={(e) => setPlu(e.target.value)} placeholder="e.g. M001" /></div>
         <div>
           <span className="label">Category</span>
           <select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -613,8 +620,8 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-        <div><span className="label">Price incl. VAT (ZMW)</span><input className="input" type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
-        <div><span className="label">Cost price (ZMW)</span><input className="input" type="number" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} /></div>
+        <div><span className="label">Price incl. VAT (ZMW)</span><input className="input" aria-label="Menu item price" type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+        <div><span className="label">Cost price (ZMW)</span><input className="input" aria-label="Menu item cost price" type="number" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} /></div>
         <div><span className="label">VAT category</span><select className="input" value={vatCat} onChange={(e) => setVatCat(e.target.value as VatCategory)}>{VAT_CATEGORIES.map((v) => <option key={v} value={v}>{vatLabel(v)}</option>)}</select></div>
         <div><span className="label">Default course</span><select className="input" value={defaultCourse} onChange={(e) => setDefaultCourse(e.target.value as OrderCourse)}>{COURSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></div>
         <div><span className="label">Prep time (minutes)</span><input className="input" type="number" step="1" value={prepTime} onChange={(e) => setPrepTime(e.target.value)} /></div>
@@ -639,16 +646,20 @@ function CategoryForm({ category, locationId, onClose, onSaved, toasts }: {
 
   const submit = async () => {
     if (!name.trim()) { toasts.error("Category name is required"); return; }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setSaving(true);
     const locId = locationId && locationId !== "all" ? locationId : null;
-    const payload = { name: name.trim(), sort_order: Number(sortOrder) || 0, is_active: true, location_id: category?.location_id ?? locId, updated_at: new Date().toISOString() };
-    let err;
-    if (category) ({ error: err } = await supabase.from("menu_categories").update(payload).eq("id", category.id));
-    else ({ error: err } = await supabase.from("menu_categories").insert(payload));
-    setSaving(false);
-    if (err) { toasts.error(err.message); return; }
-    toasts.success(category ? "Category updated" : "Category created");
-    onSaved();
+    const payload = { name: name.trim(), sort_order: Number(sortOrder) || 0, is_active: true, location_id: category?.location_id ?? locId };
+    try {
+      await queueMenuCategorySave(storeId, { ...payload, id: category?.id ?? newId() });
+      toasts.success(category ? "Category updated" : "Category created");
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not save category");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -668,12 +679,18 @@ function CategoryForm({ category, locationId, onClose, onSaved, toasts }: {
 function DeleteItemConfirm({ item, toasts, onClose, onDeleted }: { item: MenuItem; toasts: Toasts; onClose: () => void; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setBusy(true);
-    const { error } = await supabase.from("menu_items").delete().eq("id", item.id);
-    setBusy(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`"${item.name}" deleted`);
-    onDeleted();
+    try {
+      await queueMenuItemDelete(storeId, item.id);
+      toasts.success(`"${item.name}" deleted`);
+      onDeleted();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not delete item");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Modal open onClose={onClose} title="Delete menu item" size="sm">
@@ -690,12 +707,23 @@ function DeleteItemConfirm({ item, toasts, onClose, onDeleted }: { item: MenuIte
 function DeleteCategoryConfirm({ category, toasts, onClose, onDeleted }: { category: MenuCategory; toasts: Toasts; onClose: () => void; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setBusy(true);
-    const { error } = await supabase.from("menu_categories").delete().eq("id", category.id);
-    setBusy(false);
-    if (error) { toasts.error(error.message); return; }
-    toasts.success(`Category "${category.name}" deleted`);
-    onDeleted();
+    try {
+      // Items survive: uncategorise them locally and queue the update too.
+      const { items } = await readMenu(storeId);
+      for (const item of items.filter((i) => i.category_id === category.id)) {
+        await queueMenuItemSave(storeId, { id: item.id, category_id: null });
+      }
+      await queueMenuCategoryDelete(storeId, category.id);
+      toasts.success(`Category "${category.name}" deleted`);
+      onDeleted();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not delete category");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Modal open onClose={onClose} title="Delete category" size="sm">
