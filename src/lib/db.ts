@@ -219,6 +219,28 @@ export interface HeldCart {
   lines: Array<{ product: ZraProduct; qty: number }>;
 }
 
+/** A drawer count and the shift it closes, kept locally until it syncs. */
+export interface LocalShiftClosure {
+  id: string;
+  store_id: string;
+  location_id: string | null;
+  cashier_name: string;
+  shift_date: string;
+  opened_at: string;
+  closed_at: string;
+  opening_float: number;
+  cash_sales: number;
+  pay_in: number;
+  pay_out: number;
+  expenses: number;
+  expected_cash: number;
+  counted_cash: number;
+  variance: number;
+  note: string | null;
+  sync_state: SyncState;
+  updated_at: string;
+}
+
 // ── Accounting ───────────────────────────────────────────────────────────────
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
@@ -418,6 +440,7 @@ export class PosDatabase extends Dexie {
   employees!: Table<LocalEmployee, string>;
   payroll_runs!: Table<LocalPayrollRun, string>;
   held_carts!: Table<HeldCart, string>;
+  shift_closures!: Table<LocalShiftClosure, string>;
 
   constructor() {
     super("lusaka-pos");
@@ -484,6 +507,10 @@ export class PosDatabase extends Dexie {
     // Carts parked on this till, so a cashier can serve the next customer.
     this.version(11).stores({
       held_carts: "id, store_id, location_id, created_at, [store_id+location_id]",
+    });
+    // Drawer counts, kept so a shift can be closed with no network.
+    this.version(12).stores({
+      shift_closures: "id, store_id, shift_date, [store_id+shift_date]",
     });
   }
 }

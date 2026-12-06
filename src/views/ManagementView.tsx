@@ -12,6 +12,8 @@ import { PageSkeleton } from "../components/Skeleton";
 import { localInvoices, localProducts, localCashTransactions } from "../lib/repo/reports";
 import { queueCashTransaction } from "../lib/repo/cash";
 import { shiftCashTotals, invoiceCash } from "../lib/shift";
+import { closeShift } from "../lib/repo/shifts";
+import { useShiftClosures } from "../hooks/useShiftClosures";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 import { ReceiptsReport } from "./ReceiptsReport";
@@ -801,10 +803,18 @@ function SummaryRow({ label, value, bold }: { label: string; value: string; bold
 /* ---------- Shift Report ---------- */
 
 function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: CashTransaction[]; toasts: Toasts }) {
+  const { locationId } = useActiveLocation();
+  const storeId = getActiveStoreId();
   const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
   const [cashier, setCashier] = useState("all");
   const [openingFloat, setOpeningFloat] = useState("0.00");
   const [countedCash, setCountedCash] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const { closures, reload } = useShiftClosures(
+    storeId,
+    locationId && locationId !== "all" ? locationId : null,
+  );
 
   const cashiers = useMemo(() => {
     const s = new Set<string>();
@@ -846,6 +856,42 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
   });
   const varianceLabel = totals.overShort === "balanced" ? "Balanced" : totals.overShort === "over" ? "Over" : "Short";
   const varianceColor = totals.overShort === "over" ? "emerald" : totals.overShort === "short" ? "rose" : undefined;
+  const canClose = countedCash.trim() !== "" && Number(countedCash) >= 0;
+  const dayClosures = closures.filter((closure) => closure.shift_date === shiftDate);
+  const openedAt = shiftSales.length > 0
+    ? shiftSales.reduce((earliest, sale) => (sale.created_at < earliest ? sale.created_at : earliest), shiftSales[0].created_at)
+    : `${shiftDate}T00:00:00.000Z`;
+
+  const handleCloseShift = async () => {
+    if (!storeId || !canClose) return;
+    setClosing(true);
+    try {
+      await closeShift(storeId, {
+        store_id: storeId,
+        location_id: locationId && locationId !== "all" ? locationId : null,
+        cashier_name: cashier === "all" ? "All cashiers" : cashier,
+        shift_date: shiftDate,
+        opened_at: openedAt,
+        closed_at: new Date().toISOString(),
+        opening_float: Number(openingFloat) || 0,
+        cash_sales: cashSales,
+        pay_in: payIn,
+        pay_out: payOut,
+        expenses,
+        expected_cash: totals.expectedCash,
+        counted_cash: Number(countedCash) || 0,
+        variance: totals.variance,
+        note: null,
+      });
+      await reload();
+      setConfirmOpen(false);
+      toasts.success("Shift closed");
+    } catch {
+      toasts.error("Could not close the shift");
+    } finally {
+      setClosing(false);
+    }
+  };
 
   const reportRows = shiftSales.map((s) => ({
     time: formatDate(s.created_at), cashier: s.user_name, items: s.tot_item_cnt ?? s.lines.length,
@@ -919,6 +965,30 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
           <StatCard label="Counted cash" value={formatMoney(Number(countedCash) || 0)} sub="Drawer count" />
           <StatCard label="Variance" value={formatMoney(totals.variance)} sub={varianceLabel} color={varianceColor} />
         </div>
+        <div className="mt-3 flex justify-end">
+          <button className="btn-primary text-xs" disabled={!canClose} onClick={() => setConfirmOpen(true)}>
+            Close shift
+          </button>
+        </div>
+      </div>
+      <div className="card p-4">
+        <h4 className="font-display text-sm font-bold text-ink-900">Closed shifts</h4>
+        {dayClosures.length === 0 ? (
+          <p className="mt-2 text-xs text-ink-400">No shifts closed yet</p>
+        ) : (
+          <ul aria-label="Closed shifts" className="mt-3 space-y-2">
+            {dayClosures.map((closure) => (
+              <li key={closure.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-100 px-3 py-2 text-sm">
+                <span className="text-ink-600">{formatDate(closure.closed_at)}</span>
+                <span className="text-ink-500">{closure.cashier_name}</span>
+                <span className="font-semibold text-ink-900">Counted {formatMoney(closure.counted_cash)}</span>
+                <span className={closure.variance < 0 ? "font-semibold text-rose-600" : closure.variance > 0 ? "font-semibold text-emerald-600" : "font-semibold text-ink-700"}>
+                  Variance {formatMoney(closure.variance)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {shiftSales.length === 0 ? <EmptyState title="No sales for this shift" description="Try a different date or cashier." /> : (
         <div className="card overflow-hidden">
@@ -950,6 +1020,19 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
           </div>
         </div>
       )}
+      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Close shift" size="sm">
+        <div className="space-y-2 text-sm text-ink-700">
+          <div className="flex justify-between"><span>Shift date</span><span className="font-semibold text-ink-900">{shiftDate}</span></div>
+          <div className="flex justify-between"><span>Cashier</span><span className="font-semibold text-ink-900">{cashier === "all" ? "All cashiers" : cashier}</span></div>
+          <div className="flex justify-between"><span>Expected cash</span><span className="font-semibold text-ink-900">{formatMoney(totals.expectedCash)}</span></div>
+          <div className="flex justify-between"><span>Counted cash</span><span className="font-semibold text-ink-900">{formatMoney(Number(countedCash) || 0)}</span></div>
+          <div className="flex justify-between"><span>Variance</span><span className="font-semibold text-ink-900">{formatMoney(totals.variance)} ({varianceLabel})</span></div>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <button className="btn-outline text-xs" onClick={() => setConfirmOpen(false)}>Cancel</button>
+          <button className="btn-primary text-xs" disabled={closing} onClick={handleCloseShift}>Confirm close</button>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -12,6 +12,7 @@ export const OUTBOX_ENTITIES = [
   "menu_category",
   "table",
   "cash_tx",
+  "shift_closure",
   "setting",
   "location",
   "location_access",

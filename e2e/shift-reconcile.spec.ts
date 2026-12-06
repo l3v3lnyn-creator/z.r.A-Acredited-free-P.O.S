@@ -22,6 +22,7 @@ const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 const DAY_A = "2031-05-05";
 const DAY_B = "2031-05-06";
 const DAY_C = "2031-05-07";
+const DAY_D = "2031-05-08";
 
 function managementToken(): string | null {
   try {
@@ -77,7 +78,7 @@ test.afterAll(async () => {
     begin
       if to_regclass('public.shift_closures') is not null then
         delete from public.shift_closures
-        where shift_date in ('${DAY_A}', '${DAY_B}', '${DAY_C}');
+        where shift_date in ('${DAY_A}', '${DAY_B}', '${DAY_C}', '${DAY_D}');
       end if;
     end $$;
   `);
@@ -128,6 +129,7 @@ test.describe("shift reconciliation", () => {
     await signIn(page, "Management");
     await openShiftReport(page, DAY_B);
     await page.getByLabel("Opening float").fill("100.00");
+    await expect(page.getByText("Expected cash").locator("..")).toContainText("ZMW 110.00");
     await page.getByLabel("Counted cash").fill("107.00");
     await page.getByRole("button", { name: "Close shift", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirm close", exact: true }).click();
@@ -135,12 +137,12 @@ test.describe("shift reconciliation", () => {
 
     const history = page.getByRole("list", { name: "Closed shifts" });
     await expect(history.getByText("ZMW 107.00")).toBeVisible();
-    await expect(history.getByText("ZMW 3.00")).toBeVisible();
+    await expect(history.getByText("ZMW -3.00")).toBeVisible();
 
     await page.reload();
     await page.locator('button[aria-label="Management"]').click();
     await openShiftReport(page, DAY_B);
-    await expect(page.getByRole("list", { name: "Closed shifts" }).getByText("ZMW 3.00")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Closed shifts" }).getByText("ZMW -3.00")).toBeVisible();
   });
 
   test("close needs a counted amount and closing twice keeps both records", async ({ page }) => {
@@ -162,11 +164,21 @@ test.describe("shift reconciliation", () => {
   });
 
   test("a shift closed offline uploads when the network returns", async ({ page }) => {
+    await managementQuery(`
+      insert into public.zra_invoices
+        (store_id, localid, tpin, user_name, lines, tot_amt, payments, refund, created_at)
+      values
+        ('${STORE_ID}', 'e2e-shift-day-d', '', 'E2E Run', '[]'::jsonb, 10.00,
+         '[{"method":"cash","amount":10.00}]'::jsonb, false, '${DAY_D}T09:00:00Z');
+    `);
+
     await signIn(page, "Management");
-    await openShiftReport(page, DAY_B);
+    await openShiftReport(page, DAY_D);
 
     await page.route("**/rest/v1/**", (r) => r.abort());
     await page.route("**/auth/v1/**", (r) => r.abort());
+    await page.getByLabel("Opening float").fill("100.00");
+    await expect(page.getByText("Expected cash").locator("..")).toContainText("ZMW 110.00");
     await page.getByLabel("Counted cash").fill("105.00");
     await page.getByRole("button", { name: "Close shift", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirm close", exact: true }).click();
@@ -179,7 +191,7 @@ test.describe("shift reconciliation", () => {
         async () => {
           const rows = (await managementQuery(
             `select count(*)::int as n from public.shift_closures
-             where shift_date = '${DAY_B}' and variance = -5.00;`,
+             where shift_date = '${DAY_D}' and variance = -5.00;`,
           )) as Array<{ n: number }> | null;
           return rows?.[0]?.n ?? 0;
         },
