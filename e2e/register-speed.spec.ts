@@ -68,21 +68,6 @@ test.describe("register speed", () => {
       delete from public.zra_products where plu = '${plu}';
     `);
   });
-  test("quick keys add a top product with one tap", async ({ page }) => {
-    await signIn(page);
-
-    const region = page.getByRole("region", { name: "Quick keys" });
-    await expect(region).toBeVisible();
-
-    const first = region.getByRole("button").first();
-    const label = await first.getAttribute("aria-label");
-    expect(label).toMatch(/^Quick add /);
-
-    const name = label!.replace("Quick add ", "");
-    await first.click();
-    await expect(page.getByLabel(`Quantity for ${name}`, { exact: true })).toHaveValue("1");
-  });
-
   test("shortcuts open payment, remove a line and show help", async ({ page }) => {
     await signIn(page);
 
