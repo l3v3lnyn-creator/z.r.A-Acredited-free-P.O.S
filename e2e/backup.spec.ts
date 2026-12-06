@@ -44,10 +44,11 @@ async function signIn(page: Page): Promise<void> {
   await page.locator('input[type="email"]').fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.locator("form").getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator('button[aria-label^="Account menu"]')).toBeVisible({ timeout: 45_000 });
 }
 
 async function openBackupSection(page: Page): Promise<void> {
+  await page.locator('button[aria-label^="Account menu"]').click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Backup", exact: true }).click();
   await expect(page.getByRole("button", { name: "Download backup", exact: true })).toBeVisible();
@@ -86,13 +87,15 @@ test.describe("local backup and restore", () => {
     expect(Array.isArray(backup.tables.products)).toBe(true);
 
     // ── Make a change that only exists on this till ────────────────────────
-    await context.setOffline(true);
+    // Open the screen while online (it is code-split), then go offline so the
+    // new product never reaches the server before the restore.
     await page.getByRole("button", { name: "Products", exact: true }).click();
     await page.getByRole("button", { name: "+ New", exact: true }).click();
     await page.getByLabel("Product name").fill(name);
     await page.getByLabel("Product PLU").fill(plu);
     await page.getByLabel("Product price").fill("9.99");
     await page.getByLabel("Product stock").fill("1");
+    await context.setOffline(true);
     await page.getByRole("button", { name: "Create product", exact: true }).click();
     await expect(page.locator(".toast-stack").getByText(/product created/i)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(name, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
@@ -114,7 +117,7 @@ test.describe("local backup and restore", () => {
     await expect(page.locator(".toast-stack").getByText(/backup restored/i)).toBeVisible({ timeout: 30_000 });
     await context.setOffline(false);
     await reloadPromise;
-    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('button[aria-label^="Account menu"]')).toBeVisible({ timeout: 45_000 });
 
     // The offline-only product must be gone after the restore.
     await page.getByRole("button", { name: "Products", exact: true }).click();
