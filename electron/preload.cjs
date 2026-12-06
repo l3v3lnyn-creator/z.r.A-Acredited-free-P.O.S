@@ -11,4 +11,6 @@ contextBridge.exposeInMainWorld("pos", {
   testRaw: (payload) => ipcRenderer.invoke("pos:test-raw", payload),
   listPrinters: () => ipcRenderer.invoke("pos:list-printers"),
   exportDiagnostics: (report) => ipcRenderer.invoke("pos:export-diagnostics", report),
+  saveBackup: (contents) => ipcRenderer.invoke("pos:save-backup", contents),
+  openBackup: () => ipcRenderer.invoke("pos:open-backup"),
 });

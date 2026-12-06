@@ -660,6 +660,54 @@ function registerIpc() {
     }
   });
 
+  // Save a full local backup (JSON) wherever the user chooses.
+  ipcMain.handle("pos:save-backup", async (event, contents) => {
+    try {
+      if (typeof contents !== "string") return { ok: false, message: "Nothing to save" };
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const options = {
+        title: "Save Lusaka POS backup",
+        defaultPath: path.join(
+          app.getPath("documents") || app.getPath("downloads"),
+          `lusaka-pos-backup-${stamp}.json`,
+        ),
+        filters: [{ name: "Lusaka POS backup", extensions: ["json"] }],
+      };
+      const result = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(result.filePath, contents, "utf8");
+      log.info(`backup saved: ${result.filePath}`);
+      return { ok: true, path: result.filePath };
+    } catch (err) {
+      log.error("backup save failed", err);
+      return { ok: false, message: String(err) };
+    }
+  });
+
+  // Pick a backup file and return its text; the renderer validates and restores.
+  ipcMain.handle("pos:open-backup", async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: "Open Lusaka POS backup",
+        properties: ["openFile"],
+        filters: [{ name: "Lusaka POS backup", extensions: ["json"] }],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths?.length) return { ok: false, canceled: true };
+      const contents = fs.readFileSync(result.filePaths[0], "utf8");
+      return { ok: true, path: result.filePaths[0], contents };
+    } catch (err) {
+      log.error("backup open failed", err);
+      return { ok: false, message: String(err) };
+    }
+  });
+
   // Print arbitrary receipt HTML. When `silent` is true the job goes straight
   // to `deviceName` without a dialog; otherwise the system print dialog opens.
   ipcMain.handle("pos:print-html", async (_event, html, options = {}) => {

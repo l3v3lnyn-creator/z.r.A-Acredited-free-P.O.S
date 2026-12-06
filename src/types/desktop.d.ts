@@ -46,6 +46,18 @@ declare global {
       exportDiagnostics(
         report: Record<string, unknown>,
       ): Promise<{ ok: boolean; path?: string; message?: string }>;
+      /** Save the local database as a JSON file. */
+      saveBackup(
+        contents: string,
+      ): Promise<{ ok: boolean; path?: string; canceled?: boolean; message?: string }>;
+      /** Pick a backup file and return its text. */
+      openBackup(): Promise<{
+        ok: boolean;
+        path?: string;
+        contents?: string;
+        canceled?: boolean;
+        message?: string;
+      }>;
     };
   }
 }

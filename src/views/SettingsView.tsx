@@ -21,12 +21,13 @@ import { buildDiagnosticsReport } from "../lib/diagnostics";
 import { queueListDelete, queueListSave, refreshListRows } from "../lib/repo/lists";
 import { queueLocationSave } from "../lib/repo/catalog";
 import { listOpenConflicts, resolveKeepLocal, resolveUseServer } from "../lib/repo/conflicts";
+import { buildBackup, parseBackup, restoreBackup, summarizeBackup, type BackupFile, type BackupSummary } from "../lib/repo/backup";
 import { newId } from "../lib/db";
 import type { ConflictRow } from "../lib/db";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
-type Section = "environment" | "company" | "locations" | "printer" | "other" | "sync" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
+type Section = "environment" | "company" | "locations" | "printer" | "other" | "backup" | "sync" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
 type ZraProvider = "digitax" | "vsdc";
 
 function hasDigitaxKey(value: string | null | undefined): boolean {
@@ -58,6 +59,8 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const [conflicts, setConflicts] = useState<ConflictRow[]>([]);
   const [resolvingConflict, setResolvingConflict] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState<"export" | "restore" | null>(null);
+  const [restoreCandidate, setRestoreCandidate] = useState<{ file: BackupFile; summary: BackupSummary } | null>(null);
 
   // Restaurant-specific state
   const [tableGroups, setTableGroups] = useState<{ id: string; name: string; active: boolean }[]>([]);
@@ -212,6 +215,76 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
       toasts.error(err instanceof Error ? err.message : "Could not resolve the conflict");
     } finally {
       setResolvingConflict(null);
+    }
+  };
+
+  const exportBackup = async () => {
+    setBackupBusy("export");
+    try {
+      const backup = await buildBackup();
+      const text = JSON.stringify(backup);
+      if (window.pos?.saveBackup) {
+        const result = await window.pos.saveBackup(text);
+        if (result.ok) toasts.success(result.path ? `Backup saved to ${result.path}` : "Backup saved");
+        else if (!result.canceled) toasts.error(result.message ?? "Could not save the backup");
+      } else {
+        const blob = new Blob([text], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `lusaka-pos-backup-${backup.exportedAt.replace(/[:.]/g, "-")}.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        toasts.success("Backup downloaded");
+      }
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not build the backup");
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const chooseBackup = async () => {
+    try {
+      let text: string | null = null;
+      if (window.pos?.openBackup) {
+        const result = await window.pos.openBackup();
+        if (!result.ok) {
+          if (!result.canceled) toasts.error(result.message ?? "Could not open the backup");
+          return;
+        }
+        text = result.contents ?? null;
+      } else {
+        text = await new Promise<string | null>((resolve) => {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".json,application/json";
+          input.onchange = async () => {
+            const file = input.files?.[0];
+            resolve(file ? await file.text() : null);
+          };
+          input.click();
+        });
+      }
+      if (!text) return;
+      const file = parseBackup(text);
+      setRestoreCandidate({ file, summary: summarizeBackup(file) });
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not read the backup");
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!restoreCandidate) return;
+    setBackupBusy("restore");
+    try {
+      await restoreBackup(restoreCandidate.file);
+      setRestoreCandidate(null);
+      toasts.success("Backup restored. Reloading…");
+      window.setTimeout(() => window.location.reload(), 900);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not restore the backup");
+      setBackupBusy(null);
     }
   };
 
@@ -1104,6 +1177,28 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
             </div>
           </SectionCard>
 
+          {/* Backup */}
+          <SectionCard title="Backup" isOpen={open === "backup"} onToggle={() => setOpen(open === "backup" ? "" : "backup")}>
+            <div className="space-y-3">
+              <p className="text-sm text-ink-600">
+                Download a complete copy of this till's data — sales, products, customers, payments, shifts and
+                anything still waiting to sync. Keep it somewhere safe. Restoring replaces everything on this till.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button className="btn-primary" onClick={() => void exportBackup()} disabled={backupBusy !== null}>
+                  {backupBusy === "export" ? <Spinner size={16} /> : null} Download backup
+                </button>
+                <button className="btn-outline" onClick={() => void chooseBackup()} disabled={backupBusy !== null}>
+                  Restore from backup
+                </button>
+              </div>
+              <p className="text-xs text-ink-400">
+                Do this before reinstalling or moving to a new PC. The file contains customer and payment data, so
+                store it privately.
+              </p>
+            </div>
+          </SectionCard>
+
           {/* Sync */}
           <SectionCard title="Sync" isOpen={open === "sync"} onToggle={() => setOpen(open === "sync" ? "" : "sync")}>
             <div className="space-y-3">
@@ -1275,6 +1370,36 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
           )}
         </div>
       </div>
+
+      <Modal
+        open={!!restoreCandidate}
+        onClose={() => { if (backupBusy !== "restore") setRestoreCandidate(null); }}
+        title="Restore backup"
+        size="sm"
+      >
+        {restoreCandidate && (
+          <div className="space-y-3">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-ink-700">
+              This replaces everything on this till with the backup. Sales made after the backup was taken will be
+              lost.
+            </div>
+            <dl className="grid grid-cols-2 gap-2 text-sm">
+              <div><dt className="text-ink-500">Backup date</dt><dd className="font-medium text-ink-800">{new Date(restoreCandidate.summary.exportedAt).toLocaleString()}</dd></div>
+              <div><dt className="text-ink-500">Sales</dt><dd className="font-medium text-ink-800">{restoreCandidate.summary.invoices}</dd></div>
+              <div><dt className="text-ink-500">Products</dt><dd className="font-medium text-ink-800">{restoreCandidate.summary.products}</dd></div>
+              <div><dt className="text-ink-500">Customers</dt><dd className="font-medium text-ink-800">{restoreCandidate.summary.customers}</dd></div>
+              <div><dt className="text-ink-500">Payments</dt><dd className="font-medium text-ink-800">{restoreCandidate.summary.payments}</dd></div>
+              <div><dt className="text-ink-500">Pending uploads</dt><dd className="font-medium text-ink-800">{restoreCandidate.summary.pending}</dd></div>
+            </dl>
+            <div className="flex justify-end gap-2">
+              <button className="btn-outline" onClick={() => setRestoreCandidate(null)} disabled={backupBusy === "restore"}>Cancel</button>
+              <button className="btn-primary" onClick={() => void confirmRestore()} disabled={backupBusy === "restore"}>
+                {backupBusy === "restore" ? <Spinner size={16} /> : null} Restore
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
