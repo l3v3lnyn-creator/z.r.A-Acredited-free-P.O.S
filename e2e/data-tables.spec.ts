@@ -123,6 +123,15 @@ test.describe("data tables", () => {
     expect(isSorted(descending, "desc")).toBe(true);
   });
 
+  test("money cells use tabular figures", async ({ page }) => {
+    await signIn(page, "Products");
+    await expect(page.locator("table")).toBeVisible({ timeout: 45_000 });
+
+    const price = page.locator("table tbody tr td:nth-child(6)").first();
+    const variant = await price.evaluate((element) => getComputedStyle(element).fontVariantNumeric);
+    expect(variant).toContain("tabular-nums");
+  });
+
   test("receipts sort by total both ways", async ({ page }) => {
     await signIn(page, "Products");
     await expect(page.locator("table")).toBeVisible({ timeout: 45_000 });

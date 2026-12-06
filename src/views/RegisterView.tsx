@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { db } from "../lib/db";
 import type { InvoiceLine, ZraInvoice, ZraProduct } from "../lib/types";
@@ -667,7 +667,7 @@ function CheckoutModal({
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const submittingRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       setMethod("cash"); setTendered(total.toFixed(2)); setMsisdn(""); setError(null); setState("form");
       setManualMode(null); setBusinessMsisdn(null); setPendingRef(null);
@@ -741,7 +741,7 @@ function CheckoutModal({
   const cashDisabled = method === "cash" && (parseFloat(tendered) || 0) < total;
   const mmDisabled = method === "mobile_money" && !msisdn.trim();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || state !== "form") return;
 
     const onKey = (event: KeyboardEvent) => {
