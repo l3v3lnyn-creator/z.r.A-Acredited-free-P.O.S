@@ -32,6 +32,7 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ZraInvoice | null>(null);
   const [refunding, setRefunding] = useState<ZraInvoice | null>(null);
+  const [paying, setPaying] = useState<ZraInvoice | null>(null);
   const [filter, setFilter] = useState<"all" | "fiscalised" | "pending" | "failed" | "not_required" | "credit">("all");
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -75,7 +76,7 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
     }
   };
 
-  const markAsPaid = async (sale: ZraInvoice) => {
+  const recordPayment = async (sale: ZraInvoice, amount: number, method: PaymentMethod) => {
     const storeId = getActiveStoreId();
     if (!storeId) { toasts.error("No active store"); return; }
     setClearing(true);
@@ -85,8 +86,12 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
         localid: sale.localid,
         balance_due: Number(sale.balance_due ?? sale.tot_amt ?? 0),
         tot_amt: Number(sale.tot_amt ?? 0),
-      });
-      toasts.success("Sale marked as paid");
+      }, method, amount);
+      const remaining = Math.max(0, Number(sale.balance_due ?? sale.tot_amt ?? 0) - amount);
+      toasts.success(remaining > 0.005
+        ? `Payment recorded — ${formatMoney(remaining)} still due`
+        : "Sale settled in full");
+      setPaying(null);
       setSelected(null);
       await load();
     } catch (err) {
@@ -184,8 +189,16 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
           clearing={clearing}
           onConfirmClear={() => deleteSale(selected)}
           onCancelClear={() => setConfirmClear(false)}
-          onMarkPaid={() => markAsPaid(selected)}
+          onMarkPaid={() => setPaying(selected)}
           onRefund={canRefund && !selected.refund ? () => setRefunding(selected) : undefined}
+        />
+      )}
+      {paying && (
+        <PaymentDialog
+          sale={paying}
+          busy={clearing}
+          onClose={() => setPaying(null)}
+          onSubmit={(amount, method) => void recordPayment(paying, amount, method)}
         />
       )}
       {refunding && (
@@ -382,6 +395,11 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
                 Clear sale
               </button>
             )}
+            {(sale.payment_status === "credit" || Number(sale.balance_due ?? 0) > 0) && (
+              <button className="btn-outline text-xs" onClick={onMarkPaid} title="Record a full or part payment">
+                Record payment
+              </button>
+            )}
             {onRefund && (
               <button className="btn-outline text-xs" onClick={onRefund} title="Return items and create a credit note">
                 Refund
@@ -575,6 +593,92 @@ function RefundDialog({ sale, cashierName, zraEnabled, onClose, onDone }: {
           <button className="btn-primary" onClick={() => void submit()} disabled={submitting || refundLines.length === 0}>
             {submitting ? <Spinner size={16} /> : null}
             {submitting ? "Issuing…" : "Issue refund"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function PaymentDialog({ sale, busy, onClose, onSubmit }: {
+  sale: ZraInvoice;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (amount: number, method: PaymentMethod) => void;
+}) {
+  const due = Number(sale.balance_due ?? sale.tot_amt ?? 0);
+  const [amount, setAmount] = useState(due.toFixed(2));
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = () => {
+    const value = Number(amount);
+    if (!Number.isFinite(value) || value <= 0) {
+      setError("Enter an amount greater than zero.");
+      return;
+    }
+    if (value > due + 0.005) {
+      setError(`The amount cannot be more than the ${formatMoney(due)} still due.`);
+      return;
+    }
+    onSubmit(Number(value.toFixed(2)), method);
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Record payment" size="sm">
+      <div className="space-y-3">
+        <div className="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-600">
+          Outstanding balance{" "}
+          <span className="font-mono font-semibold text-ink-900">{formatMoney(due)}</span>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="payment-amount">
+            Amount received
+          </label>
+          <input
+            id="payment-amount"
+            className="input"
+            type="number"
+            min={0}
+            step="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn-ghost mt-1 px-1 text-[11px]"
+            onClick={() => setAmount(due.toFixed(2))}
+          >
+            Pay full balance
+          </button>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="payment-method">
+            Payment method
+          </label>
+          <select
+            id="payment-method"
+            className="input"
+            value={method}
+            onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+          >
+            <option value="cash">Cash</option>
+            <option value="card">Card</option>
+            <option value="mobile_money">Mobile money</option>
+          </select>
+        </div>
+
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn-primary" onClick={submit} disabled={busy}>
+            {busy ? <Spinner size={16} /> : null}
+            {busy ? "Saving…" : "Record payment"}
           </button>
         </div>
       </div>

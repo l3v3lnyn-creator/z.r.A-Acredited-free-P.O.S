@@ -21,7 +21,7 @@ import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useRegisterShortcuts } from "../hooks/useRegisterShortcuts";
 import { useHeldCarts } from "../hooks/useHeldCarts";
 import { holdCart, deleteHeldCart, heldCartTotal } from "../lib/repo/heldCarts";
-import type { HeldCart } from "../lib/db";
+import type { HeldCart, LocalCustomer } from "../lib/db";
 import { Modal } from "../components/Modal";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Spinner } from "../components/Spinner";
@@ -65,6 +65,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   const canEditLine = canDiscount || canPrice;
   const heldLocationId = locationId && locationId !== "all" ? locationId : null;
   const { held, reload: reloadHeld } = useHeldCarts(storeId, heldLocationId);
+  const { customers, reload: reloadCustomers } = useCustomers(storeId);
 
   useEffect(() => {
     try { sessionStorage.setItem("pos-cart", JSON.stringify(cart)); } catch { /* ignore */ }
@@ -672,7 +673,15 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         </div>
       </aside>
 
-      <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} total={totals.gross} onComplete={completeSale} />
+      <CheckoutModal
+        open={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        total={totals.gross}
+        onComplete={completeSale}
+        customers={customers}
+        storeId={storeId}
+        onCustomerCreated={reloadCustomers}
+      />
       {editingLine && (
         <LineEditor
           line={editingLine}
@@ -787,10 +796,13 @@ async function waitForManualConfirmation(reference: string): Promise<PaymentWait
 type CheckoutState = "form" | "saving" | "pushing" | "waiting" | "done";
 
 function CheckoutModal({
-  open, onClose, total, onComplete,
+  open, onClose, total, onComplete, customers, storeId, onCustomerCreated,
 }: {
   open: boolean; onClose: () => void; total: number;
   onComplete: (method: string, tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }, credit?: { customerId: string; customerName: string; deposit: number }, payments?: SalePayment[]) => Promise<void>;
+  customers: LocalCustomer[];
+  storeId: string | null;
+  onCustomerCreated: () => void | Promise<void>;
 }) {
   const [method, setMethod] = useState("cash");
   const [tendered, setTendered] = useState("");
@@ -804,6 +816,10 @@ function CheckoutModal({
   const [split, setSplit] = useState(false);
   const [splitCash, setSplitCash] = useState("");
   const [splitCard, setSplitCard] = useState("");
+  const [customerId, setCustomerId] = useState("");
+  const [deposit, setDeposit] = useState("0");
+  const [newCustomer, setNewCustomer] = useState("");
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
   const submittingRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -811,6 +827,7 @@ function CheckoutModal({
       setMethod("cash"); setTendered(total.toFixed(2)); setMsisdn(""); setError(null); setState("form");
       setManualMode(null); setBusinessMsisdn(null); setPendingRef(null);
       setSplit(false); setSplitCash(""); setSplitCard("");
+      setCustomerId(""); setDeposit("0"); setNewCustomer(""); setCreatingCustomer(false);
       submittingRef.current = false;
       getMmConfig().then((cfg) => {
         if (cfg) setManualMode(cfg.manual_mode);

@@ -540,12 +540,17 @@ export async function markInvoicePaid(
   storeId: string,
   invoice: Pick<LocalInvoice, "id" | "localid" | "balance_due" | "tot_amt">,
   method = "cash",
+  amountInput?: number,
 ): Promise<void> {
-  const amount = Number(invoice.balance_due ?? invoice.tot_amt ?? 0);
+  const due = Number(invoice.balance_due ?? invoice.tot_amt ?? 0);
+  // A part payment leaves the rest on the customer's account.
+  const amount = Number(Math.min(due, Math.max(0, Number(amountInput ?? due))).toFixed(2));
   if (amount <= 0) return;
 
   const now = new Date().toISOString();
   const deviceId = getDeviceId();
+  const remaining = Number(Math.max(0, due - amount).toFixed(2));
+  const settled = remaining <= 0.005;
 
   const op = makeOp({
     storeId,
@@ -566,8 +571,8 @@ export async function markInvoicePaid(
   await db.transaction("rw", db.invoices, db.outbox, db.customers, async () => {
     const current = await db.invoices.get(invoice.id);
     await db.invoices.update(invoice.id, {
-      payment_status: "paid",
-      balance_due: 0,
+      payment_status: settled ? "paid" : "credit",
+      balance_due: settled ? 0 : remaining,
       sync_state: "pending",
       updated_at: now,
     });
