@@ -4,7 +4,9 @@ import { formatMoney, formatDate } from "../lib/money";
 import { toCSV, downloadCSV } from "../lib/csv";
 import { downloadXlsx } from "../lib/spreadsheet";
 import { useActiveLocation } from "../hooks/useActiveLocation";
+import { useTableSort } from "../hooks/useTableSort";
 import { EmptyState } from "../components/EmptyState";
+import { SortableTh } from "../components/SortableTh";
 import { getActiveStoreId } from "../lib/activeStore";
 import { deleteInvoice, markInvoicePaid } from "../lib/repo/invoices";
 import type { Toasts } from "../hooks/useToasts";
@@ -13,6 +15,17 @@ interface ReceiptsReportProps {
   sales: ZraInvoice[];
   toasts: Toasts;
   locationId?: string;
+}
+
+function receiptSortValue(sale: ZraInvoice, key: string): string | number {
+  switch (key) {
+    case "receipt": return sale.local_receipt_no ?? sale.localid ?? (sale.rcpt_no != null ? String(sale.rcpt_no) : "");
+    case "cashier": return sale.user_name ?? "";
+    case "customer": return sale.customer_name ?? "";
+    case "total": return Number(sale.tot_amt ?? 0);
+    case "status": return sale.payment_status ?? sale.sale_status ?? "";
+    default: return new Date(sale.created_at).getTime();
+  }
 }
 
 export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProps) {
@@ -61,6 +74,8 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
     return result;
   }, [sales, locationId, status, search, cashier, from, to]);
 
+  const { sorted, sort, toggle } = useTableSort(filtered, { key: "date", direction: "desc" }, receiptSortValue);
+
   const summary = useMemo(() => {
     const total = filtered.reduce((s, x) => s + (x.tot_amt ?? 0), 0);
     const paid = filtered.filter((s) => s.payment_status === "paid" || (s.balance_due ?? 0) === 0).length;
@@ -97,7 +112,7 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
     }
   };
 
-  const reportRows = filtered.map((s) => ({
+  const reportRows = sorted.map((s) => ({
     date: formatDate(s.created_at),
     receipt_no: s.local_receipt_no ?? s.localid?.slice(0, 12) ?? (s.rcpt_no != null ? String(s.rcpt_no) : "—"),
     cashier: s.user_name || "—",
@@ -199,19 +214,19 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 mb-4">
           <div>
             <p className="text-xs text-ink-500">Total receipts</p>
-            <p className="text-2xl font-bold text-ink-900">{filtered.length}</p>
+            <p className="text-2xl font-bold tabular-nums text-ink-900">{filtered.length}</p>
           </div>
           <div>
             <p className="text-xs text-ink-500">Paid</p>
-            <p className="text-2xl font-bold text-emerald-600">{summary.paid}</p>
+            <p className="text-2xl font-bold tabular-nums text-emerald-600">{summary.paid}</p>
           </div>
           <div>
             <p className="text-xs text-ink-500">Credit / Outstanding</p>
-            <p className="text-2xl font-bold text-rose-600">{summary.credit}</p>
+            <p className="text-2xl font-bold tabular-nums text-rose-600">{summary.credit}</p>
           </div>
           <div>
             <p className="text-xs text-ink-500">Local receipts</p>
-            <p className="text-2xl font-bold text-ink-400">{summary.local}</p>
+            <p className="text-2xl font-bold tabular-nums text-ink-400">{summary.local}</p>
           </div>
         </div>
 
@@ -235,21 +250,21 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
         {filtered.length === 0 ? (
           <EmptyState title="No receipts match" description="Try a different receipt number, cashier or date." />
         ) : (
-        <div className="overflow-x-auto">
+        <div className="max-h-[70vh] overflow-auto rounded-xl border border-ink-200/70">
           <table className="w-full text-sm">
-            <thead className="border-b border-ink-200/70 bg-ink-50/50 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
+            <thead className="sticky top-0 z-10 border-b border-ink-200/70 bg-[#f8f6f1] text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
               <tr>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Receipt #</th>
-                <th className="px-4 py-3">Cashier</th>
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3 text-right">Total</th>
-                <th className="px-4 py-3 text-right">Status</th>
+                <SortableTh label="Date" sortKey="date" sort={sort} onSort={toggle} />
+                <SortableTh label="Receipt #" sortKey="receipt" sort={sort} onSort={toggle} />
+                <SortableTh label="Cashier" sortKey="cashier" sort={sort} onSort={toggle} />
+                <SortableTh label="Customer" sortKey="customer" sort={sort} onSort={toggle} />
+                <SortableTh label="Total" sortKey="total" sort={sort} onSort={toggle} align="right" />
+                <SortableTh label="Status" sortKey="status" sort={sort} onSort={toggle} align="right" />
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-100">
-              {filtered.map((s) => (
+              {sorted.map((s) => (
                 <tr key={s.id} className="hover:bg-ink-50">
                   <td className="px-4 py-3 text-ink-600 text-[11px]">{formatDate(s.created_at)}</td>
                   <td className="px-4 py-3 font-mono text-xs text-ink-500">
@@ -259,7 +274,7 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
                   <td className="px-4 py-3">
                     {s.customer_name ?? (s.customer_id ? "Customer" : "—")}
                   </td>
-                  <td className="px-4 py-3 text-right font-medium text-ink-900">
+                  <td className="px-4 py-3 text-right font-medium tabular-nums text-ink-900">
                     {formatMoney(s.tot_amt ?? 0)}
                   </td>
                   <td className="px-4 py-3">
