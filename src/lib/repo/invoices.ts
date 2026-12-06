@@ -331,6 +331,7 @@ export async function createRefund(input: CreateRefundInput): Promise<CreateRefu
       qty: Number(line.qty),
       unitPrice: Number(line.unitPrice),
       productId: product?.id ?? line.productId,
+      vatCat: line.vatCat ?? (product?.vat_cat as VatCategory | undefined) ?? "STANDARD_RATED",
       costPrice: Number(product?.cost_price ?? 0),
     });
   }
@@ -457,11 +458,7 @@ export async function createRefund(input: CreateRefundInput): Promise<CreateRefu
 
   await db.transaction(
     "rw",
-    db.invoices,
-    db.outbox,
-    db.products,
-    db.stock_levels,
-    db.customers,
+    [db.invoices, db.outbox, db.products, db.stock_levels, db.customers],
     async () => {
       await db.invoices.put(invoice);
       await enqueueOps(ops);
@@ -479,7 +476,7 @@ export async function createRefund(input: CreateRefundInput): Promise<CreateRefu
           const level = await db.stock_levels
             .where({ store_id: storeId, product_id: line.productId, location_id: original.location_id })
             .first();
-          if (level) {
+          if (level?.id) {
             await db.stock_levels.update(level.id, {
               quantity: Number(level.quantity ?? 0) + line.qty,
               updated_at: now,

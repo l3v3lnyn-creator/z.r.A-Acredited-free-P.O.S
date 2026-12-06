@@ -12,16 +12,26 @@ import { ListPageSkeleton } from "../components/Skeleton";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { usePrinterSettings } from "../hooks/usePrinterSettings";
 import { localInvoices } from "../lib/repo/reports";
-import { deleteInvoice, markInvoicePaid } from "../lib/repo/invoices";
+import { createRefund, deleteInvoice, markInvoicePaid, type PaymentMethod } from "../lib/repo/invoices";
 import { getActiveStoreId } from "../lib/activeStore";
+import { useAuth } from "../hooks/useAuth";
+import { useRolePermissions } from "../hooks/useRolePermissions";
+import { hasPrivilege } from "../lib/permissions";
+import type { LocalInvoice } from "../lib/db";
+import type { VatCategory } from "../lib/types";
 import type { Toasts } from "../hooks/useToasts";
 
 export function SalesView({ toasts }: { toasts: Toasts }) {
   const { locationId } = useActiveLocation();
+  const auth = useAuth();
+  const storeId = getActiveStoreId();
+  const { permissions } = useRolePermissions(storeId ?? "");
+  const canRefund = !permissions || (auth.user ? hasPrivilege(permissions, auth.user.role, "sales", "refund") : true);
   const [sales, setSales] = useState<ZraInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ZraInvoice | null>(null);
+  const [refunding, setRefunding] = useState<ZraInvoice | null>(null);
   const [filter, setFilter] = useState<"all" | "fiscalised" | "pending" | "failed" | "not_required" | "credit">("all");
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -175,6 +185,21 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
           onConfirmClear={() => deleteSale(selected)}
           onCancelClear={() => setConfirmClear(false)}
           onMarkPaid={() => markAsPaid(selected)}
+          onRefund={canRefund && !selected.refund ? () => setRefunding(selected) : undefined}
+        />
+      )}
+      {refunding && (
+        <RefundDialog
+          sale={refunding}
+          cashierName={auth.user?.fullName ?? "Cashier"}
+          zraEnabled={refunding.sale_status !== "not_required"}
+          onClose={() => setRefunding(null)}
+          onDone={async (refundInvoice) => {
+            setRefunding(null);
+            setSelected(refundInvoice);
+            toasts.success("Refund issued — credit note created");
+            await load();
+          }}
         />
       )}
     </div>
@@ -187,9 +212,9 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`chip ${map[status] ?? "bg-ink-100 text-ink-600"}`}>{label[status] ?? status.replace("_", " ")}</span>;
 }
 
-function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfirmClear, onCancelClear, onMarkPaid }: {
+function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfirmClear, onCancelClear, onMarkPaid, onRefund }: {
   sale: ZraInvoice; onClose: () => void; onClear: () => void; confirmClear: boolean; clearing: boolean;
-  onConfirmClear: () => void; onCancelClear: () => void; onMarkPaid: () => void;
+  onConfirmClear: () => void; onCancelClear: () => void; onMarkPaid: () => void; onRefund?: () => void;
 }) {
   const { printer, loading: printerLoading } = usePrinterSettings();
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -269,6 +294,11 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
     brandName: "LUSAKA RETAIL",
     footerText: "Thank you for shopping with us!",
     cashierName: sale.user_name,
+    localReceiptNo: sale.local_receipt_no ?? null,
+    refund: sale.refund,
+    refundReason: sale.refund_reason ?? null,
+    originalReceiptNo: null,
+    syncPending: (sale as unknown as LocalInvoice).sync_state === "pending",
   };
 
   const handlePrint = async (forceBrowser = false) => {
@@ -289,11 +319,12 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
   };
 
   return (
-    <Modal open onClose={onClose} title="Receipt" size="sm">
+    <Modal open onClose={onClose} title={sale.refund ? "Credit note" : "Receipt"} size="sm">
       <div className="rounded-lg border border-dashed border-ink-300 bg-white p-4 font-mono text-xs text-ink-800">
-        <div className="text-center"><p className="font-bold">LUSAKA RETAIL</p><p>Plot 123, Cairo Road</p><p>Lusaka, Zambia</p>{sale.tpin && <p>TPIN: {sale.tpin}</p>}</div>
+        <div className="text-center"><p className="font-bold">LUSAKA RETAIL</p><p>Plot 123, Cairo Road</p><p>Lusaka, Zambia</p>{sale.tpin && <p>TPIN: {sale.tpin}</p>}{sale.refund && <p className="font-bold text-rose-600">*** CREDIT NOTE ***</p>}</div>
         <div className="my-2 border-t border-dashed border-ink-300" />
-        <div className="flex justify-between"><span>Receipt #</span><span>{sale.localid.slice(0, 12)}</span></div>
+        <div className="flex justify-between"><span>{sale.refund ? "Credit note #" : "Receipt #"}</span><span>{sale.local_receipt_no ?? sale.localid.slice(0, 12)}</span></div>
+        {sale.refund && sale.refund_reason && <div className="flex justify-between"><span>Reason</span><span className="text-right">{sale.refund_reason}</span></div>}
         {receiptNumber != null && <div className="flex justify-between"><span>{sale.sale_status === "not_required" ? "Local receipt" : "ZRA Receipt"}</span><span>{receiptNumber}</span></div>}
         {serialNumber && <div className="flex justify-between"><span>Serial</span><span>{serialNumber}</span></div>}
         <div className="flex justify-between"><span>Date</span><span>{formatDate(sale.created_at)}</span></div>
@@ -345,10 +376,17 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
-            <button className="btn-ghost text-xs text-rose-600 hover:bg-rose-50" onClick={onClear} title="Remove this sale record">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M10 11v6M14 11v6" /></svg>
-              Clear sale
-            </button>
+            {!sale.refund && (
+              <button className="btn-ghost text-xs text-rose-600 hover:bg-rose-50" onClick={onClear} title="Remove this sale record without refunding it">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M10 11v6M14 11v6" /></svg>
+                Clear sale
+              </button>
+            )}
+            {onRefund && (
+              <button className="btn-outline text-xs" onClick={onRefund} title="Return items and create a credit note">
+                Refund
+              </button>
+            )}
             {showSystemFallback && (
               <button className="btn-outline text-xs" onClick={() => void handlePrint(true)} disabled={printing || printerLoading}>
                 Use system print
@@ -361,6 +399,184 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
             <button className="btn-primary text-xs" onClick={onClose}>Done</button>
           </div>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+function RefundDialog({ sale, cashierName, zraEnabled, onClose, onDone }: {
+  sale: ZraInvoice;
+  cashierName: string;
+  zraEnabled: boolean;
+  onClose: () => void;
+  onDone: (invoice: ZraInvoice) => void | Promise<void>;
+}) {
+  const lines = useMemo(
+    () =>
+      sale.lines.map((line, index) => {
+        const qty = Number(line.qty) || 0;
+        const unitPrice = Number(line.recommendedRetail ?? (qty > 0 ? Number(line.lineTotal ?? 0) / qty : 0));
+        return {
+          index,
+          plu: line.plu,
+          name: line.description ?? line.plu,
+          sold: qty,
+          unitPrice,
+          vatCat: (line.vatCat ?? "STANDARD_RATED") as VatCategory,
+          productId: line.productId,
+        };
+      }),
+    [sale.lines],
+  );
+
+  const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [reason, setReason] = useState("");
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refundLines = lines
+    .map((line) => ({
+      ...line,
+      qty: Math.min(line.sold, Math.max(0, Number(quantities[line.index]) || 0)),
+    }))
+    .filter((line) => line.qty > 0);
+
+  const total = refundLines.reduce((sum, line) => sum + line.unitPrice * line.qty, 0);
+
+  const refundAll = () =>
+    setQuantities(Object.fromEntries(lines.map((line) => [line.index, String(line.sold)])));
+
+  const submit = async () => {
+    if (refundLines.length === 0) {
+      setError("Enter a quantity to return.");
+      return;
+    }
+    const storeId = getActiveStoreId();
+    if (!storeId) {
+      setError("No active store.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const result = await createRefund({
+        storeId,
+        original: sale as unknown as LocalInvoice,
+        lines: refundLines.map((line) => ({
+          plu: line.plu,
+          productId: line.productId,
+          description: line.name,
+          qty: line.qty,
+          unitPrice: line.unitPrice,
+          vatCat: line.vatCat,
+        })),
+        reason: reason.trim() || "Customer return",
+        cashierName,
+        zraEnabled,
+        refundMethod: method,
+      });
+      await onDone(result.invoice as unknown as ZraInvoice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not issue the refund.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Refund sale" size="sm">
+      <div className="space-y-3">
+        <div className="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-600">
+          Original receipt{" "}
+          <span className="font-mono font-semibold text-ink-800">
+            {sale.local_receipt_no ?? sale.localid.slice(0, 12)}
+          </span>
+        </div>
+
+        <div className="max-h-[38dvh] overflow-y-auto rounded-lg border border-ink-200">
+          <table className="w-full text-xs">
+            <thead className="bg-ink-50 text-left text-[10px] uppercase tracking-wide text-ink-500">
+              <tr>
+                <th className="px-2 py-1.5">Item</th>
+                <th className="px-2 py-1.5 text-right">Price</th>
+                <th className="px-2 py-1.5 text-right">Sold</th>
+                <th className="px-2 py-1.5 text-right">Return</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {lines.map((line) => (
+                <tr key={line.index}>
+                  <td className="px-2 py-1.5 text-ink-800">{line.name}</td>
+                  <td className="px-2 py-1.5 text-right text-ink-600">{formatMoney(line.unitPrice)}</td>
+                  <td className="px-2 py-1.5 text-right text-ink-600">{line.sold}</td>
+                  <td className="px-2 py-1.5 text-right">
+                    <input
+                      aria-label={`Refund quantity for ${line.name}`}
+                      type="number"
+                      min={0}
+                      max={line.sold}
+                      step={1}
+                      className="input w-16 py-1 text-right text-xs"
+                      value={quantities[line.index] ?? "0"}
+                      onChange={(e) => setQuantities((q) => ({ ...q, [line.index]: e.target.value }))}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <button type="button" className="btn-ghost px-2 py-1 text-[11px]" onClick={refundAll}>
+            Refund all
+          </button>
+          <span className="ml-auto text-ink-500">Refund total</span>
+          <span className="text-base font-bold text-ink-900">{formatMoney(total)}</span>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="refund-reason">
+            Refund reason
+          </label>
+          <input
+            id="refund-reason"
+            className="input"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Wrong size, damaged, customer changed mind"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="refund-method">
+            Refund method
+          </label>
+          <select
+            id="refund-method"
+            className="input"
+            value={method}
+            onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+          >
+            <option value="cash">Cash</option>
+            <option value="card">Card</option>
+            <option value="mobile_money">Mobile money</option>
+            <option value="credit">Customer account</option>
+          </select>
+        </div>
+
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose} disabled={submitting}>
+            Cancel
+          </button>
+          <button className="btn-primary" onClick={() => void submit()} disabled={submitting || refundLines.length === 0}>
+            {submitting ? <Spinner size={16} /> : null}
+            {submitting ? "Issuing…" : "Issue refund"}
+          </button>
+        </div>
       </div>
     </Modal>
   );
