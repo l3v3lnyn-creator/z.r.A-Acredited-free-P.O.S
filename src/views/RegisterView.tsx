@@ -516,16 +516,18 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           >
             Held{held.length > 0 ? ` (${held.length})` : ""}
           </button>
+          {!zraSettingsLoading && !zraSettings.enabled && (
+            <p
+              className="flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ink-200 bg-ink-50 px-2 py-1 text-[10px] font-medium text-ink-500"
+              title="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
+              aria-label="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
+            >
+              <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-ink-400" aria-hidden="true" />
+              <span className="sm:hidden">ZRA off</span>
+              <span className="hidden sm:inline">ZRA off · receipts stay local</span>
+            </p>
+          )}
         </div>
-        {!zraSettingsLoading && !zraSettings.enabled && (
-          <div className="mx-3 mb-2 mt-2 flex items-start gap-2.5 rounded-xl border border-ink-200 bg-ink-50 px-4 py-3 text-xs leading-relaxed text-ink-600 sm:text-sm">
-            <svg className="mt-0.5 h-4 w-4 flex-shrink-0 text-ink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 11v5M12 8h.01" />
-            </svg>
-            <p><span className="font-semibold text-ink-900">ZRA compliance is off.</span> Receipts are recorded locally and are not submitted to ZRA.</p>
-          </div>
-        )}
         {!zraSettingsLoading && zraSettings.enabled && !zraSettings.ready && (
           <div className="mx-3 mb-2 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
             <span className="font-semibold">ZRA is enabled but not configured.</span> Sales will be recorded, but fiscalisation will fail until the TPIN and provider key are added in Settings.
