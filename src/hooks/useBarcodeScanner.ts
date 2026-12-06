@@ -11,7 +11,7 @@ import { useEffect, useRef } from "react";
 export function useBarcodeScanner(
   onScan: (code: string) => void,
   minLength = 4,
-  maxGapMs = 80,
+  maxGapMs = 200,
 ): void {
   const handler = useRef(onScan);
   handler.current = onScan;
@@ -37,7 +37,11 @@ export function useBarcodeScanner(
       const now = Date.now();
 
       if (event.key === "Enter") {
-        if (!isTextField(event.target) && buffer.length >= minLength && now - last <= maxGapMs) {
+        // Enter can arrive a little after the last digit when the till is busy
+        // (a sync flush, a big render). Allow a wider window for the terminator
+        // than for the gaps inside the burst, so a slow moment never eats a scan.
+        const enterWindowMs = Math.max(maxGapMs * 4, 300);
+        if (!isTextField(event.target) && buffer.length >= minLength && now - last <= enterWindowMs) {
           event.preventDefault();
           const code = buffer;
           buffer = "";

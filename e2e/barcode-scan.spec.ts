@@ -104,6 +104,13 @@ test.describe("barcode checkout", () => {
 
     await expect(page.getByLabel(`Quantity for ${name}`, { exact: true })).toHaveValue("1");
     await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+
+    // A busy till can delay the scanner's Enter after the digits. The burst
+    // must still count, otherwise a slow moment silently loses the scan.
+    await page.keyboard.type(barcode, { delay: 10 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel(`Quantity for ${name}`, { exact: true })).toHaveValue("2");
   });
 
   test("an unknown scan is reported instead of being ignored", async ({ page }) => {
