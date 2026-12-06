@@ -483,7 +483,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
               autoFocus
             />
           </div>
-          <select className="input max-w-[160px] sm:max-w-[180px]" value={dept} onChange={(e) => setDept(e.target.value)}>
+          <select className="input min-w-[132px] max-w-[160px] flex-shrink-0 sm:max-w-[180px]" value={dept} onChange={(e) => setDept(e.target.value)}>
             {departments.map((d) => <option key={d} value={d}>{d === "all" ? "All departments" : d}</option>)}
           </select>
           <button
@@ -518,7 +518,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           </button>
           {!zraSettingsLoading && !zraSettings.enabled && (
             <p
-              className="flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ink-200 bg-ink-50 px-2 py-1 text-[10px] font-medium text-ink-500"
+              className="flex h-8 flex-shrink-0 items-center gap-1.5 self-center whitespace-nowrap rounded-lg border border-ink-200 bg-ink-50 px-2.5 text-[10px] font-medium text-ink-500"
               title="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
               aria-label="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
             >

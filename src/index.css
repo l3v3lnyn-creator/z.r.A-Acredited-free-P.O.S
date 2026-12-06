@@ -232,6 +232,23 @@ body {
     -webkit-backdrop-filter: blur(18px) saturate(1.15);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
   }
+  /*
+   * Toolbars mix inputs with several button sizes. Give every control the same
+   * 40px height so their top and bottom edges line up across the row.
+   */
+  .page-toolbar .input,
+  .page-toolbar .btn,
+  .page-toolbar .btn-primary,
+  .page-toolbar .btn-outline,
+  .page-toolbar .btn-ghost,
+  .page-toolbar .btn-danger,
+  .page-toolbar .btn-success {
+    height: 2.5rem;
+  }
+  .page-toolbar .input {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
   .eyebrow { @apply text-[9px] font-bold uppercase tracking-[0.2em] text-accent-600; }
   .section-label { @apply font-display text-[11px] font-bold uppercase tracking-[0.16em] text-ink-500; }
   .space-card {
