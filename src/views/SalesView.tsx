@@ -415,7 +415,7 @@ function RefundDialog({ sale, cashierName, zraEnabled, onClose, onDone }: {
     () =>
       sale.lines.map((line, index) => {
         const qty = Number(line.qty) || 0;
-        const unitPrice = Number(line.recommendedRetail ?? (qty > 0 ? Number(line.lineTotal ?? 0) / qty : 0));
+        const unitPrice = Number(line.unitPrice ?? line.recommendedRetail ?? (qty > 0 ? Number(line.lineTotal ?? 0) / qty : 0));
         return {
           index,
           plu: line.plu,

@@ -14,6 +14,9 @@ import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useZraSettings } from "../hooks/useZraSettings";
 import { useCustomers } from "../hooks/useCustomers";
 import { useSync } from "../hooks/useSync";
+import { useAuth } from "../hooks/useAuth";
+import { useRolePermissions } from "../hooks/useRolePermissions";
+import { hasPrivilege } from "../lib/permissions";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useRegisterShortcuts } from "../hooks/useRegisterShortcuts";
 import { useHeldCarts } from "../hooks/useHeldCarts";
@@ -27,7 +30,14 @@ import { handleImageError } from "../lib/images";
 import { ReceiptModal, type ReceiptData, type TaxSummaryEntry } from "../components/ReceiptModal";
 import type { Toasts } from "../hooks/useToasts";
 
-interface CartLine { product: ZraProduct; qty: number; }
+interface CartLine {
+  product: ZraProduct;
+  qty: number;
+  /** Manual unit price, before any percentage discount. */
+  price?: number;
+  /** Percentage taken off the price above (or the list price). */
+  discountPercent?: number;
+}
 
 export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierName: string }) {
   const { locationId } = useActiveLocation();
@@ -46,7 +56,13 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   const [helpOpen, setHelpOpen] = useState(false);
   const [heldOpen, setHeldOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const storeId = getActiveStoreId();
+  const auth = useAuth();
+  const { permissions } = useRolePermissions(storeId ?? "");
+  const canDiscount = !permissions || (auth.user ? hasPrivilege(permissions, auth.user.role, "register", "discount") : true);
+  const canPrice = !permissions || (auth.user ? hasPrivilege(permissions, auth.user.role, "register", "price") : true);
+  const canEditLine = canDiscount || canPrice;
   const heldLocationId = locationId && locationId !== "all" ? locationId : null;
   const { held, reload: reloadHeld } = useHeldCarts(storeId, heldLocationId);
 
@@ -70,6 +86,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   }, [products, query, dept]);
 
   const totals = useMemo(() => computeTotals(cart), [cart]);
+  const editingLine = editingLineId ? cart.find((l) => l.product.id === editingLineId) ?? null : null;
 
   const addToCart = (p: ZraProduct) => setCart((c) => {
     const i = c.findIndex((l) => l.product.id === p.id);
@@ -142,12 +159,19 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     const storeId = getActiveStoreId();
     if (!storeId) { toasts.error("No active store. Sign in again."); return; }
 
-    const lines: InvoiceLine[] = cart.map((l) => ({
-      plu: l.product.plu, qty: l.qty, description: l.product.name,
-      lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
-      discountPercent: 0, recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
-      newQty: Math.max(0, l.product.stock_quantity - l.qty),
-    }));
+    const lines: InvoiceLine[] = cart.map((l) => {
+      const unitPrice = cartUnitPrice(l);
+      return {
+        plu: l.product.plu, qty: l.qty, description: l.product.name,
+        unitPrice,
+        lineTotal: Number(lineNet(unitPrice, l.qty).toFixed(2)),
+        discountPercent: cartDiscountPercent(l),
+        recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
+        newQty: Math.max(0, l.product.stock_quantity - l.qty),
+        productId: l.product.id,
+        vatCat: l.product.vat_cat,
+      };
+    });
 
     const zraEnabled = zraSettings.enabled;
     const tpinVal = zraEnabled ? zraSettings.tpin : "";
@@ -248,8 +272,8 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         lines: cart.map((l) => ({
           description: l.product.name,
           qty: l.qty,
-          unitPrice: Number(l.product.selling_incl.toFixed(2)),
-          lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
+          unitPrice: cartUnitPrice(l),
+          lineTotal: Number(lineNet(cartUnitPrice(l), l.qty).toFixed(2)),
           vat: l.product.vat_cat,
         })),
         subtotal: Number(totals.gross.toFixed(2)),
@@ -292,9 +316,11 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         plu: l.product.plu,
         name: l.product.name,
         qty: l.qty,
-        unitPrice: Number(l.product.selling_incl),
+        unitPrice: cartUnitPrice(l),
         vatCat: l.product.vat_cat,
-        lineTotal: lineNet(l.product.selling_incl, l.qty),
+        lineTotal: lineNet(cartUnitPrice(l), l.qty),
+        discountPercent: cartDiscountPercent(l),
+        recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
       })),
       totals,
       paymentMethod: (payments && payments.length > 0
@@ -395,8 +421,8 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       lines: cart.map((l) => ({
         description: l.product.name,
         qty: l.qty,
-        unitPrice: Number(l.product.selling_incl.toFixed(2)),
-        lineTotal: Number(lineNet(l.product.selling_incl, l.qty).toFixed(2)),
+        unitPrice: cartUnitPrice(l),
+        lineTotal: Number(lineNet(cartUnitPrice(l), l.qty).toFixed(2)),
         vat: l.product.vat_cat,
       })),
       subtotal: Number(totals.gross.toFixed(2)),
@@ -583,9 +609,25 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
                     {l.product.image_url ? <img src={l.product.image_url} alt={l.product.name} onError={handleImageError} className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-ink-300"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="M3 8v8l9 5 9-5V8" /><path d="M12 13v8" /></svg></div>}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-ink-900">{l.product.name}</p>
+                    <div className="flex items-center gap-1">
+                      <p className="truncate text-sm font-medium text-ink-900">{l.product.name}</p>
+                      {canEditLine && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingLineId(l.product.id)}
+                          aria-label={`Edit price or discount for ${l.product.name}`}
+                          title="Edit price or discount"
+                          className="flex-shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold text-brand-700 hover:bg-brand-50"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-none text-ink-400">
-                      <span className="flex-shrink-0 tabular-nums">{formatMoney(l.product.selling_incl)}</span>
+                      <span className="flex-shrink-0 tabular-nums">{formatMoney(cartUnitPrice(l))}</span>
+                      {cartUnitPrice(l) !== Number(l.product.selling_incl.toFixed(2)) && (
+                        <span className="flex-shrink-0 tabular-nums line-through">{formatMoney(l.product.selling_incl)}</span>
+                      )}
                       <span className="h-0.5 w-0.5 flex-shrink-0 rounded-full bg-ink-300" />
                       <span className="truncate">{vatLabel(l.product.vat_cat)}</span>
                     </div>
@@ -606,14 +648,17 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
                     />
                     <button onClick={() => setQty(l.product.id, l.qty + 1)} className="px-2 py-1 text-ink-500 hover:bg-ink-100 rounded-r-lg" aria-label={`Increase ${l.product.name}`}>+</button>
                   </div>
-                  <div className="w-16 text-right text-sm font-semibold text-ink-900 sm:w-20">{formatMoney(lineNet(l.product.selling_incl, l.qty))}</div>
+                  <div className="w-16 text-right text-sm font-semibold text-ink-900 sm:w-20">{formatMoney(lineNet(cartUnitPrice(l), l.qty))}</div>
                 </li>
               ))}
             </ul>
           )}
         </div>
         <div className="flex-shrink-0 border-t border-ink-200/70 bg-[#fbf9f4] p-3 sm:p-4">
-          <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-500">Subtotal (incl. VAT)</span><span className="text-xs font-medium text-ink-700">{formatMoney(totals.gross)}</span></div>
+          <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-500">Subtotal (incl. VAT)</span><span className="text-xs font-medium text-ink-700">{formatMoney(totals.listGross)}</span></div>
+          {totals.savings > 0 && (
+            <div className="flex items-center justify-between py-0.5"><span className="text-xs text-emerald-600">Discount</span><span className="text-xs font-medium text-emerald-700">− {formatMoney(totals.savings)}</span></div>
+          )}
           <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">Taxable</span><span className="text-xs text-ink-500">{formatMoney(totals.taxable)}</span></div>
           <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">VAT</span><span className="text-xs text-ink-500">{formatMoney(totals.tax)}</span></div>
           <div className="my-2 border-t border-dashed border-ink-200 sm:my-3" />
@@ -628,6 +673,19 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       </aside>
 
       <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} total={totals.gross} onComplete={completeSale} />
+      {editingLine && (
+        <LineEditor
+          line={editingLine}
+          canPrice={canPrice}
+          canDiscount={canDiscount}
+          onClose={() => setEditingLineId(null)}
+          onSave={(next) => {
+            const id = editingLine.product.id;
+            setCart((c) => c.map((l) => (l.product.id === id ? { ...l, ...next } : l)));
+            setEditingLineId(null);
+          }}
+        />
+      )}
       <BarcodeScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onDetect={scanProduct} />
       <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="Keyboard shortcuts" size="sm">
         <ul className="space-y-2 text-sm">
@@ -672,14 +730,29 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   );
 }
 
+function cartUnitPrice(line: CartLine): number {
+  const base = line.price ?? line.product.selling_incl;
+  const discount = Math.min(100, Math.max(0, line.discountPercent ?? 0));
+  return Number((base * (1 - discount / 100)).toFixed(2));
+}
+
+/** Total reduction from the product's list price, for reporting and ZRA. */
+function cartDiscountPercent(line: CartLine): number {
+  const original = Number(line.product.selling_incl);
+  if (!(original > 0)) return 0;
+  return Number(Math.max(0, (1 - cartUnitPrice(line) / original) * 100).toFixed(2));
+}
+
 function computeTotals(cart: CartLine[]) {
-  let gross = 0, taxable = 0, tax = 0;
+  let gross = 0, taxable = 0, tax = 0, listGross = 0;
   for (const l of cart) {
-    gross += lineNet(l.product.selling_incl, l.qty);
-    taxable += lineTaxable(l.product.selling_incl, l.qty, l.product.vat_cat);
-    tax += lineTax(l.product.selling_incl, l.qty, l.product.vat_cat);
+    const unit = cartUnitPrice(l);
+    listGross += lineNet(l.product.selling_incl, l.qty);
+    gross += lineNet(unit, l.qty);
+    taxable += lineTaxable(unit, l.qty, l.product.vat_cat);
+    tax += lineTax(unit, l.qty, l.product.vat_cat);
   }
-  return { gross, taxable, tax };
+  return { gross, taxable, tax, listGross, savings: Math.max(0, listGross - gross) };
 }
 
 async function getTpin(): Promise<string | null> {
@@ -1009,5 +1082,105 @@ function WaitingScreen({
         </button>
       )}
     </div>
+  );
+}
+
+function LineEditor({
+  line, canPrice, canDiscount, onClose, onSave,
+}: {
+  line: CartLine;
+  canPrice: boolean;
+  canDiscount: boolean;
+  onClose: () => void;
+  onSave: (next: { price?: number; discountPercent?: number }) => void;
+}) {
+  const original = Number(line.product.selling_incl.toFixed(2));
+  const [price, setPrice] = useState(String(line.price ?? original));
+  const [discount, setDiscount] = useState(String(line.discountPercent ?? 0));
+  const [error, setError] = useState<string | null>(null);
+
+  const parsedPrice = canPrice ? Number(price) : original;
+  const parsedDiscount = canDiscount ? Number(discount) : 0;
+  const preview = cartUnitPrice({
+    ...line,
+    price: Number.isFinite(parsedPrice) ? parsedPrice : original,
+    discountPercent: Number.isFinite(parsedDiscount) ? parsedDiscount : 0,
+  });
+
+  const submit = () => {
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError("Enter a valid unit price.");
+      return;
+    }
+    if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0 || parsedDiscount > 100) {
+      setError("Discount must be between 0 and 100%.");
+      return;
+    }
+    onSave({
+      price: canPrice && Number(parsedPrice.toFixed(2)) !== original ? Number(parsedPrice.toFixed(2)) : undefined,
+      discountPercent: canDiscount && parsedDiscount > 0 ? Number(parsedDiscount.toFixed(2)) : undefined,
+    });
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Edit line" size="sm">
+      <div className="space-y-3">
+        <div className="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-600">
+          {line.product.name} · list{" "}
+          <span className="font-mono font-semibold text-ink-800">{formatMoney(original)}</span>
+        </div>
+
+        {canPrice && (
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="line-unit-price">
+              Unit price
+            </label>
+            <input
+              id="line-unit-price"
+              className="input"
+              type="number"
+              min={0}
+              step="0.01"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+            />
+          </div>
+        )}
+
+        {canDiscount && (
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="line-discount">
+              Discount %
+            </label>
+            <input
+              id="line-discount"
+              className="input"
+              type="number"
+              min={0}
+              max={100}
+              step="0.01"
+              value={discount}
+              onChange={(e) => setDiscount(e.target.value)}
+            />
+          </div>
+        )}
+
+        <div className="flex items-center justify-between rounded-lg bg-ink-50 px-3 py-2 text-xs">
+          <span className="text-ink-500">New line total</span>
+          <span className="font-semibold text-ink-900">{formatMoney(lineNet(preview, line.qty))}</span>
+        </div>
+
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn-primary" onClick={submit}>
+            Apply
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }

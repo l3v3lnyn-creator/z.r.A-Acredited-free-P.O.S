@@ -55,6 +55,8 @@ export interface StockAdjustment {
 export interface InvoiceLine {
   plu: string; qty: number; description?: string; lineTotal?: number;
   discountPercent?: number; recommendedRetail?: number; expire?: string; newQty?: number;
+  /** Price actually charged per unit after a discount or price override. */
+  unitPrice?: number;
   /** Captured at sale time so a later return can restore the right stock row. */
   productId?: string; vatCat?: VatCategory;
 }

@@ -15,6 +15,8 @@ export interface SaleLine {
   vatCat: VatCategory;
   lineTotal: number;
   discountPercent?: number;
+  /** List price before a discount or override; keeps refunds and reports honest. */
+  recommendedRetail?: number;
 }
 
 export type PaymentMethod = SalePaymentMethod;
@@ -77,9 +79,10 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
     plu: l.plu,
     qty: l.qty,
     description: l.name,
+    unitPrice: Number(l.unitPrice.toFixed(2)),
     lineTotal: Number(l.lineTotal.toFixed(2)),
     discountPercent: Number(l.discountPercent ?? 0),
-    recommendedRetail: Number(l.unitPrice.toFixed(2)),
+    recommendedRetail: Number((l.recommendedRetail ?? l.unitPrice).toFixed(2)),
     newQty: 0,
     productId: l.productId,
     vatCat: l.vatCat,
