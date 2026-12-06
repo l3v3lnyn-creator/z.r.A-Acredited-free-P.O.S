@@ -558,9 +558,13 @@ function MenuItemForm({ item, categories, locationId, onClose, onSaved, toasts }
       toasts.error("Connect to the internet to upload images. Everything else saves offline.");
       return;
     }
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
     setUploading(true);
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
-    const path = `${crypto.randomUUID()}.${ext}`;
+    // Scoped by store so storage policies can stop one tenant writing over
+    // another tenant's images.
+    const path = `${storeId}/${crypto.randomUUID()}.${ext}`;
     const { error: upErr } = await supabase.storage.from("product-images").upload(path, file, { cacheControl: "3600", upsert: false });
     setUploading(false);
     if (upErr) { toasts.error(upErr.message); return; }
