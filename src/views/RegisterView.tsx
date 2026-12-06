@@ -14,7 +14,9 @@ import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useZraSettings } from "../hooks/useZraSettings";
 import { useCustomers } from "../hooks/useCustomers";
 import { useSync } from "../hooks/useSync";
+import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { Modal } from "../components/Modal";
+import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { handleImageError } from "../lib/images";
@@ -36,6 +38,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   });
   const [dept, setDept] = useState("all");
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
@@ -66,6 +69,23 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   });
   const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
   const clearCart = () => setCart([]);
+
+  // A USB/Bluetooth scanner types the code anywhere on the page. Match it
+  // against the PLU or barcode and add the product, just like the search box.
+  const scanProduct = (raw: string) => {
+    const term = raw.trim().toLowerCase();
+    if (!term) return;
+    const exact = products.find(
+      (p) => p.plu.toLowerCase() === term || (p.bar_code && p.bar_code.toLowerCase() === term),
+    );
+    if (exact) {
+      addToCart(exact);
+      setQuery("");
+      return;
+    }
+    toasts.error(`No product matches barcode ${raw.trim()}`);
+  };
+  useBarcodeScanner(scanProduct);
 
   const completeSale = async (
     paymentMethod: string,
@@ -413,6 +433,18 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           <select className="input max-w-[160px] sm:max-w-[180px]" value={dept} onChange={(e) => setDept(e.target.value)}>
             {departments.map((d) => <option key={d} value={d}>{d === "all" ? "All departments" : d}</option>)}
           </select>
+          <button
+            type="button"
+            onClick={() => setScanOpen(true)}
+            aria-label="Scan with camera"
+            title="Scan with camera"
+            className="btn-outline flex-shrink-0 px-2.5"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
+              <circle cx="12" cy="13" r="3.5" />
+            </svg>
+          </button>
         </div>
         {!zraSettingsLoading && !zraSettings.enabled && (
           <div className="mx-3 mt-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-600">
@@ -514,6 +546,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       </aside>
 
       <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} total={totals.gross} onComplete={completeSale} />
+      <BarcodeScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onDetect={scanProduct} />
       {receipt && <ReceiptModal data={receipt} onClose={() => setReceipt(null)} />}
     </div>
   );

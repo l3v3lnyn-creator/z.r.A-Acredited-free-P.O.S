@@ -172,9 +172,11 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
 
   const visibleTabs = TAB_META.filter((t) => canOpenTab(t.id));
 
-  // If current tab is not allowed for this role or not in current mode's tabs, fall back
+  // If current tab is not allowed for this role or not in current mode's tabs, fall back.
+  // A role with no screens must never fall through to the register till.
   const tabExists = TAB_META.some((t) => t.id === tab);
-  const activeTab = tabExists && canOpenTab(tab) ? tab : visibleTabs[0]?.id ?? "register";
+  const noAccess = visibleTabs.length === 0;
+  const activeTab: Tab = noAccess ? "register" : tabExists && canOpenTab(tab) ? tab : visibleTabs[0].id;
 
   const mainRef = useRef<HTMLElement | null>(null);
 
@@ -224,27 +226,38 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
               </div>
             }
           >
-            {activeTab === "register" && (isServiceMode ? <RestaurantRegisterView toasts={toasts} onNavigate={setTab} cashierName={auth.user!.fullName} /> : <RegisterView toasts={toasts} cashierName={auth.user!.fullName} />)}
-            {activeTab === "products" && (isServiceMode ? <MenuView toasts={toasts} /> : <ProductsView toasts={toasts} />)}
-            {activeTab === "inventory" && !isServiceMode && <InventoryView toasts={toasts} />}
-            {activeTab === "tables" && isServiceMode && <TablesView toasts={toasts} />}
-            {activeTab === "kitchen" && isServiceMode && <KitchenView toasts={toasts} />}
-            {activeTab === "sales" && <SalesView toasts={toasts} />}
-            {activeTab === "dashboard" && <DashboardView />}
-            {activeTab === "management" && <ManagementView toasts={toasts} />}
-            {activeTab === "compliance" && <ComplianceView toasts={toasts} />}
-            {activeTab === "users" && (
-              <UsersView
-                toasts={toasts}
-                storeId={activeStoreId}
-                canManageRoles={
-                  permissions
-                    ? hasPrivilege(permissions, auth.user!.role, "users", "roles")
-                    : auth.user!.role === "admin"
-                }
-              />
+            {noAccess ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+                <p className="text-lg font-semibold text-ink-800">No access</p>
+                <p className="max-w-sm text-sm text-ink-500">
+                  Your role does not have access to any screens. Ask an administrator to grant permissions.
+                </p>
+              </div>
+            ) : (
+              <>
+                {activeTab === "register" && (isServiceMode ? <RestaurantRegisterView toasts={toasts} onNavigate={setTab} cashierName={auth.user!.fullName} /> : <RegisterView toasts={toasts} cashierName={auth.user!.fullName} />)}
+                {activeTab === "products" && (isServiceMode ? <MenuView toasts={toasts} /> : <ProductsView toasts={toasts} />)}
+                {activeTab === "inventory" && !isServiceMode && <InventoryView toasts={toasts} />}
+                {activeTab === "tables" && isServiceMode && <TablesView toasts={toasts} />}
+                {activeTab === "kitchen" && isServiceMode && <KitchenView toasts={toasts} />}
+                {activeTab === "sales" && <SalesView toasts={toasts} />}
+                {activeTab === "dashboard" && <DashboardView />}
+                {activeTab === "management" && <ManagementView toasts={toasts} />}
+                {activeTab === "compliance" && <ComplianceView toasts={toasts} />}
+                {activeTab === "users" && (
+                  <UsersView
+                    toasts={toasts}
+                    storeId={activeStoreId}
+                    canManageRoles={
+                      permissions
+                        ? hasPrivilege(permissions, auth.user!.role, "users", "roles")
+                        : auth.user!.role === "admin"
+                    }
+                  />
+                )}
+                {activeTab === "settings" && <SettingsView toasts={toasts} />}
+              </>
             )}
-            {activeTab === "settings" && <SettingsView toasts={toasts} />}
           </Suspense>
         </main>
         <BottomNav tab={activeTab} setTab={setTab} tabs={visibleTabs} />

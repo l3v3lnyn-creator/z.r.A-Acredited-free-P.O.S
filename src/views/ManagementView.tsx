@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabase";
 import type { ZraInvoice, ZraProduct, CashTransaction, CashTxType } from "../lib/types";
 import { formatMoney, formatDate, formatShortDate } from "../lib/money";
 import { toCSV, downloadCSV, parseCSV } from "../lib/csv";
+import { downloadXlsx } from "../lib/spreadsheet";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
@@ -94,7 +95,19 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
             cashQ,
             supabase.from("user_profiles").select("id, full_name, email, role").eq("is_active", true).order("full_name", { ascending: true }),
           ]);
-          if (!sRes.error) setSales((sRes.data as ZraInvoice[]) ?? []);
+          if (!sRes.error) {
+            // Merge instead of replace: a sale rung up offline is in Dexie but
+            // not on the server yet, so replacing would make it vanish from the
+            // reports until the outbox drains.
+            const serverSales = (sRes.data as ZraInvoice[]) ?? [];
+            const serverIds = new Set(serverSales.map((s) => s.id));
+            const localOnly = cachedSales.filter((s) => !serverIds.has(s.id));
+            setSales(
+              [...serverSales, ...localOnly].sort((a, b) =>
+                String(b.created_at).localeCompare(String(a.created_at)),
+              ),
+            );
+          }
           if (!pRes.error) setProducts((pRes.data as ZraProduct[]) ?? []);
           if (!cRes.error) setCashTx((cRes.data as CashTransaction[]) ?? []);
           if (!uRes.error) setStaff((uRes.data as { id: string; full_name: string; email: string; role: string }[]) ?? []);
@@ -235,22 +248,18 @@ function OverviewReport({ sales, products, cashTx }: { sales: ZraInvoice[]; prod
 /* ---------- Sales Report ---------- */
 
 function SalesReport({ sales, toasts }: { sales: ZraInvoice[]; toasts: Toasts }) {
-  const handleExport = () => {
-    const rows = sales.map((s) => ({
-      date: formatDate(s.created_at), local_id: s.localid, items: s.tot_item_cnt ?? s.lines.length,
-      taxable: s.tot_taxbl_amt ?? 0, vat: s.tot_tax_amt ?? 0, total: s.tot_amt ?? 0,
-      status: s.sale_status, mrc: s.mrc_no ?? "", customer: s.customer_id ?? "",
-    }));
-    downloadCSV("sales-report.csv", toCSV(rows));
-    toasts.success("Sales report exported");
-  };
+  const reportRows = sales.map((s) => ({
+    date: formatDate(s.created_at), local_id: s.localid, items: s.tot_item_cnt ?? s.lines.length,
+    taxable: s.tot_taxbl_amt ?? 0, vat: s.tot_tax_amt ?? 0, total: s.tot_amt ?? 0,
+    status: s.sale_status, mrc: s.mrc_no ?? "", customer: s.customer_id ?? "",
+  }));
 
   const total = sales.reduce((s, x) => s + (x.tot_amt ?? 0), 0);
   const tax = sales.reduce((s, x) => s + (x.tot_tax_amt ?? 0), 0);
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Sales Report" count={sales.length} onExport={handleExport} />
+      <ReportHeader title="Sales Report" count={sales.length} rows={reportRows} filename="sales-report.xlsx" sheetName="Sales" onExported={() => toasts.success("Sales report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total sales" value={formatMoney(total)} sub={`${sales.length} transactions`} />
         <StatCard label="VAT collected" value={formatMoney(tax)} sub="All transactions" />
@@ -287,7 +296,7 @@ function SalesReport({ sales, toasts }: { sales: ZraInvoice[]; toasts: Toasts })
               </tbody>
             </table>
           </div>
-          {sales.length > 100 && <p className="px-4 py-2 text-xs text-ink-400">Showing first 100 of {sales.length}. Export CSV for full data.</p>}
+          {sales.length > 100 && <p className="px-4 py-2 text-xs text-ink-400">Showing first 100 of {sales.length}. Export for full data.</p>}
         </div>
       )}
     </div>
@@ -297,16 +306,12 @@ function SalesReport({ sales, toasts }: { sales: ZraInvoice[]; toasts: Toasts })
 /* ---------- Product Report ---------- */
 
 function ProductReport({ products, sales, toasts }: { products: ZraProduct[]; sales: ZraInvoice[]; toasts: Toasts }) {
-  const handleExport = () => {
-    const rows = products.map((p) => ({
-      name: p.name, plu: p.plu, barcode: p.bar_code ?? "", department: p.department ?? "",
-      vat_cat: p.vat_cat, price: p.selling_incl, cost: p.cost_price ?? 0,
-      stock: p.stock_quantity, reorder_point: p.reorder_point ?? 0,
-      zra_registered: p.zra_registered, status: p.item_status,
-    }));
-    downloadCSV("product-report.csv", toCSV(rows));
-    toasts.success("Product report exported");
-  };
+  const reportRows = products.map((p) => ({
+    name: p.name, plu: p.plu, barcode: p.bar_code ?? "", department: p.department ?? "",
+    vat_cat: p.vat_cat, price: p.selling_incl, cost: p.cost_price ?? 0,
+    stock: p.stock_quantity, reorder_point: p.reorder_point ?? 0,
+    zra_registered: p.zra_registered, status: p.item_status,
+  }));
 
   const productSales = useMemo(() => {
     const map = new Map<string, { qty: number; total: number }>();
@@ -324,7 +329,7 @@ function ProductReport({ products, sales, toasts }: { products: ZraProduct[]; sa
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Product Report" count={products.length} onExport={handleExport} />
+      <ReportHeader title="Product Report" count={products.length} rows={reportRows} filename="product-report.xlsx" sheetName="Products" onExported={() => toasts.success("Product report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total products" value={String(products.length)} sub="Active SKUs" />
         <StatCard label="Inventory cost" value={formatMoney(totalValue)} sub="At cost price" />
@@ -376,17 +381,13 @@ function ProductReport({ products, sales, toasts }: { products: ZraProduct[]; sa
 /* ---------- Inventory Report ---------- */
 
 function InventoryReport({ products, toasts }: { products: ZraProduct[]; toasts: Toasts }) {
-  const handleExport = () => {
-    const rows = products.map((p) => ({
-      name: p.name, plu: p.plu, barcode: p.bar_code ?? "", department: p.department ?? "",
-      stock: p.stock_quantity, reorder_point: p.reorder_point ?? 0, min_stock: p.min_stock ?? 0,
-      max_stock: p.max_stock ?? 0, cost_price: p.cost_price ?? 0, selling_price: p.selling_incl,
-      stock_value: (Number(p.cost_price) || 0) * Number(p.stock_quantity ?? 0),
-      retail_value: Number(p.selling_incl || 0) * Number(p.stock_quantity ?? 0),
-    }));
-    downloadCSV("inventory-report.csv", toCSV(rows));
-    toasts.success("Inventory report exported");
-  };
+  const reportRows = products.map((p) => ({
+    name: p.name, plu: p.plu, barcode: p.bar_code ?? "", department: p.department ?? "",
+    stock: p.stock_quantity, reorder_point: p.reorder_point ?? 0, min_stock: p.min_stock ?? 0,
+    max_stock: p.max_stock ?? 0, cost_price: p.cost_price ?? 0, selling_price: p.selling_incl,
+    stock_value: (Number(p.cost_price) || 0) * Number(p.stock_quantity ?? 0),
+    retail_value: Number(p.selling_incl || 0) * Number(p.stock_quantity ?? 0),
+  }));
 
   const lowStock = products.filter((p) => Number(p.stock_quantity) <= (Number(p.reorder_point) || 0) && (Number(p.reorder_point) || 0) > 0);
   const outStock = products.filter((p) => Number(p.stock_quantity) <= 0);
@@ -394,7 +395,7 @@ function InventoryReport({ products, toasts }: { products: ZraProduct[]; toasts:
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Inventory Report" count={products.length} onExport={handleExport} />
+      <ReportHeader title="Inventory Report" count={products.length} rows={reportRows} filename="inventory-report.xlsx" sheetName="Inventory" onExported={() => toasts.success("Inventory report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total SKUs" value={String(products.length)} sub="Active products" />
         <StatCard label="Inventory value" value={formatMoney(totalValue)} sub="At cost price" />
@@ -473,18 +474,14 @@ function ExpenseReport({ cashTx, toasts, locationId, onChanged }: { cashTx: Cash
   }, [expenses]);
   const maxCat = Math.max(...byCategory.map((c) => c[1]), 1);
 
-  const handleExport = () => {
-    const rows = expenses.map((e) => ({
-      date: formatDate(e.created_at), category: e.category, description: e.description,
-      amount: e.amount, reference: e.reference ?? "",
-    }));
-    downloadCSV("expense-report.csv", toCSV(rows));
-    toasts.success("Expense report exported");
-  };
+  const reportRows = expenses.map((e) => ({
+    date: formatDate(e.created_at), category: e.category, description: e.description,
+    amount: e.amount, reference: e.reference ?? "",
+  }));
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Expense Report" count={expenses.length} onExport={handleExport} onAdd={() => setAdding(true)} addLabel="Add expense" />
+      <ReportHeader title="Expense Report" count={expenses.length} rows={reportRows} filename="expense-report.xlsx" sheetName="Expenses" onExported={() => toasts.success("Expense report exported")} onAdd={() => setAdding(true)} addLabel="Add expense" />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatCard label="Total expenses" value={formatMoney(total)} sub={`${expenses.length} entries`} color="rose" />
         <StatCard label="Categories" value={String(byCategory.length)} sub="Distinct categories" />
@@ -546,18 +543,14 @@ function CashReport({ cashTx, toasts, locationId, onChanged }: { cashTx: CashTra
   const payOutTotal = payOut.reduce((s, x) => s + Number(x.amount), 0);
   const expenseTotal = expenses.reduce((s, x) => s + Number(x.amount), 0);
 
-  const handleExport = () => {
-    const rows = cashTx.map((t) => ({
-      date: formatDate(t.created_at), type: t.type, category: t.category,
-      description: t.description, amount: t.amount, reference: t.reference ?? "",
-    }));
-    downloadCSV("cash-transactions.csv", toCSV(rows));
-    toasts.success("Cash transactions exported");
-  };
+  const reportRows = cashTx.map((t) => ({
+    date: formatDate(t.created_at), type: t.type, category: t.category,
+    description: t.description, amount: t.amount, reference: t.reference ?? "",
+  }));
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Pay In / Pay Out" count={cashTx.length} onExport={handleExport} />
+      <ReportHeader title="Pay In / Pay Out" count={cashTx.length} rows={reportRows} filename="cash-transactions.xlsx" sheetName="Cash" onExported={() => toasts.success("Cash transactions exported")} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="card p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -691,16 +684,47 @@ function CashTxForm({ type, toasts, locationId, onClose, onSaved }: { type: Cash
 
 /* ---------- Shared ---------- */
 
-function ReportHeader({ title, count, onExport, onAdd, addLabel }: { title: string; count: number; onExport: () => void; onAdd?: () => void; addLabel?: string }) {
+function ReportHeader({
+  title,
+  count,
+  rows,
+  filename,
+  sheetName,
+  onAdd,
+  addLabel,
+  onExported,
+}: {
+  title: string;
+  count: number;
+  rows: Record<string, unknown>[];
+  filename: string;
+  sheetName?: string;
+  onAdd?: () => void;
+  addLabel?: string;
+  onExported?: () => void;
+}) {
+  const handleCsv = () => {
+    downloadCSV(filename.replace(/\.xlsx$/i, ".csv"), toCSV(rows));
+    onExported?.();
+  };
+  const handleExcel = async () => {
+    await downloadXlsx(filename, sheetName ?? title, rows);
+    onExported?.();
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="text-lg font-semibold text-ink-900">{title}</h3>
       <span className="text-xs text-ink-400">({count})</span>
       <div className="ml-auto flex gap-2">
         {onAdd && <button className="btn-primary text-xs" onClick={onAdd}>{addLabel}</button>}
-        <button className="btn-outline text-xs" onClick={onExport}>
+        <button className="btn-outline text-xs" onClick={handleCsv}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
           Export CSV
+        </button>
+        <button className="btn-outline text-xs" onClick={handleExcel}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
+          Export Excel
         </button>
       </div>
     </div>
@@ -722,20 +746,16 @@ function CompanyReport({ sales, products, cashTx, toasts }: { sales: ZraInvoice[
   const grossProfit = totalSales - totalRefunds - expenses;
   const netCash = payIn - payOut - expenses;
 
-  const handleExport = () => {
-    const rows = [{
-      total_sales: totalSales, refunds: totalRefunds, net_sales: totalSales - totalRefunds,
-      vat_collected: totalTax, net_taxable: totalNet, expenses, pay_in: payIn, pay_out: payOut,
-      net_cash_flow: netCash, inventory_cost: invCost, inventory_retail: invRetail,
-      gross_profit: grossProfit, transaction_count: sales.length,
-    }];
-    downloadCSV("company-report.csv", toCSV(rows));
-    toasts.success("Company report exported");
-  };
+  const reportRows = [{
+    total_sales: totalSales, refunds: totalRefunds, net_sales: totalSales - totalRefunds,
+    vat_collected: totalTax, net_taxable: totalNet, expenses, pay_in: payIn, pay_out: payOut,
+    net_cash_flow: netCash, inventory_cost: invCost, inventory_retail: invRetail,
+    gross_profit: grossProfit, transaction_count: sales.length,
+  }];
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Company Report" count={sales.length} onExport={handleExport} />
+      <ReportHeader title="Company Report" count={sales.length} rows={reportRows} filename="company-report.xlsx" sheetName="Company" onExported={() => toasts.success("Company report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Gross sales" value={formatMoney(totalSales)} sub={`${sales.filter((s) => !s.refund).length} transactions`} />
         <StatCard label="Refunds" value={formatMoney(totalRefunds)} sub={`${sales.filter((s) => s.refund).length} refunds`} color="rose" />
@@ -812,12 +832,16 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
   const payIn = shiftCash.filter((t) => t.type === "pay_in").reduce((s, x) => s + Number(x.amount), 0);
   const payOut = shiftCash.filter((t) => t.type === "pay_out").reduce((s, x) => s + Number(x.amount), 0);
 
+  const reportRows = shiftSales.map((s) => ({
+    time: formatDate(s.created_at), cashier: s.user_name, items: s.tot_item_cnt ?? s.lines.length,
+    total: s.tot_amt ?? 0, tax: s.tot_tax_amt ?? 0, status: s.sale_status, refund: s.refund,
+  }));
   const handleExport = () => {
-    const rows = shiftSales.map((s) => ({
-      time: formatDate(s.created_at), cashier: s.user_name, items: s.tot_item_cnt ?? s.lines.length,
-      total: s.tot_amt ?? 0, tax: s.tot_tax_amt ?? 0, status: s.sale_status, refund: s.refund,
-    }));
-    downloadCSV(`shift-report-${shiftDate}.csv`, toCSV(rows));
+    downloadCSV(`shift-report-${shiftDate}.csv`, toCSV(reportRows));
+    toasts.success("Shift report exported");
+  };
+  const handleExportExcel = async () => {
+    await downloadXlsx(`shift-report-${shiftDate}.xlsx`, "Shift", reportRows);
     toasts.success("Shift report exported");
   };
 
@@ -832,6 +856,7 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
             {cashiers.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <button className="btn-outline text-xs" onClick={handleExport}>Export CSV</button>
+          <button className="btn-outline text-xs" onClick={handleExportExcel}>Export Excel</button>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -917,17 +942,13 @@ function TaxReport({ sales, toasts }: { sales: ZraInvoice[]; toasts: Toasts }) {
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [sales]);
 
-  const handleExport = () => {
-    const rows = byDay.map(([day, v]) => ({
-      date: day, taxable: v.taxable, vat: v.tax, gross: v.gross,
-    }));
-    downloadCSV("tax-report.csv", toCSV(rows));
-    toasts.success("Tax report exported");
-  };
+  const reportRows = byDay.map(([day, v]) => ({
+    date: day, taxable: v.taxable, vat: v.tax, gross: v.gross,
+  }));
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Tax Report" count={sales.length} onExport={handleExport} />
+      <ReportHeader title="Tax Report" count={sales.length} rows={reportRows} filename="tax-report.xlsx" sheetName="Tax" onExported={() => toasts.success("Tax report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total VAT" value={formatMoney(totalTax)} sub="All transactions" />
         <StatCard label="Net taxable" value={formatMoney(totalTaxable)} sub="Excluding VAT" />
@@ -1025,18 +1046,14 @@ function StaffReport({ sales, cashTx, staff, toasts }: { sales: ZraInvoice[]; ca
     return map;
   }, [cashTx]);
 
-  const handleExport = () => {
-    const rows = staffSales.map((s) => ({
-      cashier: s.name, transactions: s.count, items_sold: s.items,
-      total_sales: s.total, vat_collected: s.tax, refunds: s.refunds,
-    }));
-    downloadCSV("staff-report.csv", toCSV(rows));
-    toasts.success("Staff report exported");
-  };
+  const reportRows = staffSales.map((s) => ({
+    cashier: s.name, transactions: s.count, items_sold: s.items,
+    total_sales: s.total, vat_collected: s.tax, refunds: s.refunds,
+  }));
 
   return (
     <div className="space-y-4">
-      <ReportHeader title="Staff Report" count={staffSales.length} onExport={handleExport} />
+      <ReportHeader title="Staff Report" count={staffSales.length} rows={reportRows} filename="staff-report.xlsx" sheetName="Staff" onExported={() => toasts.success("Staff report exported")} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Active staff" value={String(staff.length)} sub="Registered users" />
         <StatCard label="Cashiers with sales" value={String(staffSales.filter((s) => s.count > 0).length)} sub="Made transactions" />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ZraInvoice } from "../lib/types";
 import { formatMoney, formatDate } from "../lib/money";
 import { toCSV, downloadCSV } from "../lib/csv";
+import { downloadXlsx } from "../lib/spreadsheet";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { EmptyState } from "../components/EmptyState";
 import { getActiveStoreId } from "../lib/activeStore";
@@ -19,28 +20,54 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
 
   // Status filter state
   const [status, setStatus] = useState<"all" | "paid" | "credit" | "local" | "failed">("all");
+  const [search, setSearch] = useState("");
+  const [cashier, setCashier] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const cashiers = useMemo(
+    () => Array.from(new Set(sales.map((s) => s.user_name || "unknown"))).sort(),
+    [sales],
+  );
 
   // Filter the sales array
   const filtered = useMemo(() => {
-    let result = sales.filter(
-      (s) => (!locationId || s.location_id === locationId) && s.sale_status !== "failed"
-    );
+    let result = sales.filter((s) => !locationId || s.location_id === locationId);
     if (status !== "all") {
       if (status === "paid") result = result.filter((s) => s.payment_status === "paid" || (s.balance_due ?? 0) === 0);
       if (status === "credit") result = result.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0);
       if (status === "local") result = result.filter((s) => s.sale_status === "not_required");
       if (status === "failed") result = result.filter((s) => s.sale_status === "failed");
     }
+
+    const q = search.trim().toLowerCase();
+    if (q) {
+      result = result.filter((s) =>
+        (s.local_receipt_no ?? "").toLowerCase().includes(q) ||
+        (s.localid ?? "").toLowerCase().includes(q) ||
+        (s.rcpt_no != null && String(s.rcpt_no).includes(q)) ||
+        (s.user_name ?? "").toLowerCase().includes(q) ||
+        (s.customer_name ?? "").toLowerCase().includes(q),
+      );
+    }
+
+    if (cashier !== "all") {
+      result = result.filter((s) => (s.user_name || "unknown") === cashier);
+    }
+
+    if (from) result = result.filter((s) => s.created_at.slice(0, 10) >= from);
+    if (to) result = result.filter((s) => s.created_at.slice(0, 10) <= to);
+
     return result;
-  }, [sales, locationId, status]);
+  }, [sales, locationId, status, search, cashier, from, to]);
 
   const summary = useMemo(() => {
-    const total = sales.reduce((s, x) => s + (x.tot_amt ?? 0), 0);
-    const paid = sales.filter((s) => s.payment_status === "paid" || (s.balance_due ?? 0) === 0).length;
-    const credit = sales.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0).length;
-    const local = sales.filter((s) => s.sale_status === "not_required").length;
+    const total = filtered.reduce((s, x) => s + (x.tot_amt ?? 0), 0);
+    const paid = filtered.filter((s) => s.payment_status === "paid" || (s.balance_due ?? 0) === 0).length;
+    const credit = filtered.filter((s) => s.payment_status === "credit" || (s.balance_due ?? 0) > 0).length;
+    const local = filtered.filter((s) => s.sale_status === "not_required").length;
     return { total, paid, credit, local };
-  }, [sales]);
+  }, [filtered]);
 
   const deleteSale = async (sale: ZraInvoice) => {
     if (!window.confirm("Are you sure? This will permanently delete the sale record.")) return;
@@ -70,16 +97,20 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
     }
   };
 
+  const reportRows = filtered.map((s) => ({
+    date: formatDate(s.created_at),
+    receipt_no: s.local_receipt_no ?? s.localid?.slice(0, 12) ?? (s.rcpt_no != null ? String(s.rcpt_no) : "—"),
+    cashier: s.user_name || "—",
+    customer: s.customer_name ?? (s.customer_id ? "Customer" : "—"),
+    total: formatMoney(s.tot_amt ?? 0),
+    status: s.payment_status === "paid" ? "Paid" : s.payment_status === "credit" ? "Credit" : (s.sale_status ?? "—"),
+  }));
+
   const exportCsv = () => {
-    const rows = filtered.map((s) => ({
-      date: formatDate(s.created_at),
-      receipt_id: s.localid?.slice(0, 8) ?? s.rcpt_no ?? "—",
-      customer: s.customer_id ? "Customer" : "—",
-      total: formatMoney(s.tot_amt ?? 0),
-      status: s.payment_status === "paid" ? "Paid" : s.payment_status === "credit" ? "Credit" : (s.sale_status ?? "—"),
-    }));
-    const csv = toCSV(rows);
-    downloadCSV("receipts-history.csv", csv);
+    downloadCSV("receipts-history.csv", toCSV(reportRows));
+  };
+  const exportExcel = async () => {
+    await downloadXlsx("receipts-history.xlsx", "Receipts", reportRows);
   };
 
   let selected: ZraInvoice | null = null;
@@ -95,6 +126,60 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
           <p className="mt-1 text-sm text-ink-500">
             View, search, edit, and delete all sales receipts from this store.
           </p>
+        </div>
+
+        {/* Search and filters */}
+        <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="receipt-search">Search</label>
+            <input
+              id="receipt-search"
+              aria-label="Search receipts"
+              className="input"
+              placeholder="Receipt number, cashier or customer…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="receipt-cashier">Cashier</label>
+            <select
+              id="receipt-cashier"
+              aria-label="Filter by cashier"
+              className="input"
+              value={cashier}
+              onChange={(e) => setCashier(e.target.value)}
+            >
+              <option value="all">All cashiers</option>
+              {cashiers.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </div>
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1">
+              <label className="label" htmlFor="receipt-from">From</label>
+              <input
+                id="receipt-from"
+                aria-label="Receipts from date"
+                type="date"
+                className="input"
+                value={from}
+                max={to || undefined}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <label className="label" htmlFor="receipt-to">To</label>
+              <input
+                id="receipt-to"
+                aria-label="Receipts to date"
+                type="date"
+                className="input"
+                value={to}
+                min={from || undefined}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Status filter pills */}
@@ -130,23 +215,33 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
           </div>
         </div>
 
-        {/* Export CSV button */}
-        <div className="mb-4">
+        {/* Export buttons */}
+        <div className="mb-4 flex flex-wrap gap-2">
           <button onClick={exportCsv} className="btn-primary flex items-center gap-2">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M10 3h10l-2 8h-5l-2-8H5l2 8 4.5-5.5L15 6l-4.5 5.5z" />
             </svg>
             Export CSV
           </button>
+          <button onClick={exportExcel} className="btn-outline flex items-center gap-2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M10 3h10l-2 8h-5l-2-8H5l2 8 4.5-5.5L15 6l-4.5 5.5z" />
+            </svg>
+            Export Excel
+          </button>
         </div>
 
         {/* Table of receipts */}
+        {filtered.length === 0 ? (
+          <EmptyState title="No receipts match" description="Try a different receipt number, cashier or date." />
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b border-ink-200/70 bg-ink-50/50 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
               <tr>
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Receipt #</th>
+                <th className="px-4 py-3">Cashier</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3 text-right">Total</th>
                 <th className="px-4 py-3 text-right">Status</th>
@@ -158,14 +253,11 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
                 <tr key={s.id} className="hover:bg-ink-50">
                   <td className="px-4 py-3 text-ink-600 text-[11px]">{formatDate(s.created_at)}</td>
                   <td className="px-4 py-3 font-mono text-xs text-ink-500">
-                    {s.localid?.slice(0, 8) ?? s.rcpt_no ?? "—"}
+                    {s.local_receipt_no ?? s.localid?.slice(0, 12) ?? (s.rcpt_no != null ? String(s.rcpt_no) : "—")}
                   </td>
+                  <td className="px-4 py-3 text-xs text-ink-600">{s.user_name || "—"}</td>
                   <td className="px-4 py-3">
-                    {s.customer_id && (s as any).customer_name
-                      ? (s as any).customer_name
-                      : s.customer_id
-                      ? "Customer"
-                      : "—"}
+                    {s.customer_name ?? (s.customer_id ? "Customer" : "—")}
                   </td>
                   <td className="px-4 py-3 text-right font-medium text-ink-900">
                     {formatMoney(s.tot_amt ?? 0)}
@@ -223,6 +315,7 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Delete / Mark Paid modals */}
         {status === "paid" && selected && (

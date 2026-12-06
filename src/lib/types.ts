@@ -74,6 +74,8 @@ export interface ZraInvoice {
   refund: boolean; refund_number: number | null;
   refund_reason: string | null; original_invoice_id: string | null;
   location_id: string | null;
+  local_receipt_no?: string | null;
+  customer_name?: string | null;
   payment_status: string; balance_due: number;
 }
 

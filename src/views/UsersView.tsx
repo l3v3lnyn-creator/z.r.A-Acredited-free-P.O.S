@@ -472,12 +472,20 @@ function RolePermissionsModal({ storeId, onClose, toasts }: { storeId: string; o
     (async () => {
       const local = await readRolePermissions(storeId);
       if (!alive) return;
-      setAll(local);
-      setLoading(false);
+      let next = local;
       if (typeof navigator === "undefined" || navigator.onLine !== false) {
-        const fresh = await refreshRolePermissions(storeId);
-        if (alive) setAll(fresh);
+        // Resolve the refresh before showing the editor. Otherwise the user can
+        // start toggling while the request is in flight and have their draft
+        // reset by the response.
+        try {
+          next = await refreshRolePermissions(storeId);
+        } catch {
+          next = local;
+        }
       }
+      if (!alive) return;
+      setAll(next);
+      setLoading(false);
     })();
     return () => {
       alive = false;
