@@ -15,6 +15,7 @@ import { useZraSettings } from "../hooks/useZraSettings";
 import { useCustomers } from "../hooks/useCustomers";
 import { useSync } from "../hooks/useSync";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
+import { useQuickKeys } from "../hooks/useQuickKeys";
 import { Modal } from "../components/Modal";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Spinner } from "../components/Spinner";
@@ -69,6 +70,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   });
   const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
   const clearCart = () => setCart([]);
+  const quickKeys = useQuickKeys(getActiveStoreId(), products);
 
   // A USB/Bluetooth scanner types the code anywhere on the page. Match it
   // against the PLU or barcode and add the product, just like the search box.
@@ -455,6 +457,27 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           <div className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
             <span className="font-semibold">ZRA is enabled but not configured.</span> Sales will be recorded, but fiscalisation will fail until the TPIN and provider key are added in Settings.
           </div>
+        )}
+        {quickKeys.length > 0 && (
+          <section aria-label="Quick keys" className="border-y border-ink-200/70 bg-white/60 px-3 py-2">
+            <div className="mb-1.5 flex items-center justify-between">
+              <h2 className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">Quick keys</h2>
+              <span className="text-[10px] text-ink-400">Top sellers</span>
+            </div>
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+              {quickKeys.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => addToCart(p)}
+                  aria-label={`Quick add ${p.name}`}
+                  className="btn-outline flex-shrink-0 px-2.5 py-1 text-xs"
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </section>
         )}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4">
           {filtered.length === 0 ? (

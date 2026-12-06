@@ -32,3 +32,6 @@ playwright-report
 blob-report
 .v3/
 .bolt/
+
+# Superpowers plan workspace
+.superpowers/
