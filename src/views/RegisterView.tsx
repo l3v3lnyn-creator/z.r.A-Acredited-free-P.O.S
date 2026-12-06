@@ -851,6 +851,22 @@ function CheckoutModal({
   const splitRemaining = Math.max(0, Number((total - splitPaid).toFixed(2)));
   const splitCovered = splitPaid + 0.005 >= total;
 
+  const addCustomer = async () => {
+    if (!storeId || !newCustomer.trim()) return;
+    setCreatingCustomer(true);
+    setError(null);
+    try {
+      const created = await createCustomer(storeId, { name: newCustomer.trim() });
+      await onCustomerCreated();
+      setCustomerId(created.id);
+      setNewCustomer("");
+    } catch {
+      setError("Could not add the customer.");
+    } finally {
+      setCreatingCustomer(false);
+    }
+  };
+
   const submit = async () => {
     if (split) {
       if (!splitCovered) { setError("Payments do not cover the total"); return; }
@@ -861,6 +877,22 @@ function CheckoutModal({
         if (splitCashValue > 0) payments.push({ method: "cash", amount: Number(splitCashValue.toFixed(2)) });
         if (splitCardValue > 0) payments.push({ method: "card", amount: Number(splitCardValue.toFixed(2)) });
         await onComplete("split", splitCashValue, undefined, undefined, payments);
+        setState("form");
+      } catch (err) {
+        setState("form");
+        setError(err instanceof Error ? err.message : "Could not complete the sale");
+      }
+      return;
+    }
+
+    if (method === "credit") {
+      const customer = customers.find((c) => c.id === customerId);
+      if (!customer) { setError("Choose a customer for the credit sale."); return; }
+      const depositValue = Math.max(0, Math.min(total, parseFloat(deposit) || 0));
+      setError(null);
+      setState("saving");
+      try {
+        await onComplete("credit", 0, undefined, { customerId: customer.id, customerName: customer.name, deposit: depositValue });
         setState("form");
       } catch (err) {
         setState("form");
@@ -920,6 +952,7 @@ function CheckoutModal({
   const isBusy = state === "pushing" || state === "waiting" || state === "saving";
   const cashDisabled = !split && method === "cash" && (parseFloat(tendered) || 0) < total;
   const mmDisabled = !split && method === "mobile_money" && !msisdn.trim();
+  const creditDisabled = !split && method === "credit" && !customerId;
   const splitDisabled = split && !splitCovered;
 
   useLayoutEffect(() => {
@@ -927,7 +960,7 @@ function CheckoutModal({
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "F4") return;
-      if (isBusy || cashDisabled || mmDisabled || splitDisabled) return;
+      if (isBusy || cashDisabled || mmDisabled || creditDisabled || splitDisabled) return;
       event.preventDefault();
       if (submittingRef.current) return;
       submittingRef.current = true;
@@ -936,7 +969,7 @@ function CheckoutModal({
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, state, isBusy, cashDisabled, mmDisabled, splitDisabled, submit]);
+  }, [open, state, isBusy, cashDisabled, mmDisabled, creditDisabled, splitDisabled, submit]);
 
   return (
     <Modal open={open} onClose={() => !isBusy && onClose()} title="Complete sale" size="sm">
@@ -961,10 +994,10 @@ function CheckoutModal({
             <>
               <div>
                 <span className="label">Payment method</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["cash", "card", "mobile_money"] as const).map((m) => (
+                <div className="grid grid-cols-4 gap-2">
+                  {(["cash", "card", "mobile_money", "credit"] as const).map((m) => (
                     <button key={m} onClick={() => setMethod(m)} className={`btn ${method === m ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>
-                      {m === "mobile_money" ? "Mobile" : m[0].toUpperCase() + m.slice(1)}
+                      {m === "mobile_money" ? "Mobile" : m === "credit" ? "Credit" : m[0].toUpperCase() + m.slice(1)}
                     </button>
                   ))}
                 </div>
@@ -980,6 +1013,36 @@ function CheckoutModal({
                     ))}
                   </div>
                   <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>
+                </div>
+              )}
+
+              {method === "credit" && (
+                <div className="space-y-3">
+                  <div>
+                    <span className="label">Customer account</span>
+                    <select aria-label="Customer account" className="input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                      <option value="">Select a customer…</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}{Number(c.balance ?? 0) > 0 ? ` · owes ${formatMoney(Number(c.balance))}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <span className="label">Deposit now (optional)</span>
+                    <input aria-label="Deposit now" className="input" type="number" min={0} max={total} step="0.01" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
+                    <p className="mt-1 text-xs text-ink-400">The balance goes on the customer's account.</p>
+                  </div>
+                  <div className="rounded-lg border border-ink-200 p-2.5">
+                    <span className="label">New customer</span>
+                    <div className="flex gap-2">
+                      <input aria-label="New customer name" className="input" value={newCustomer} onChange={(e) => setNewCustomer(e.target.value)} placeholder="Customer name" />
+                      <button type="button" className="btn-outline flex-shrink-0 text-xs" onClick={() => void addCustomer()} disabled={creatingCustomer || !newCustomer.trim()}>
+                        {creatingCustomer ? "Adding…" : "Add"}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1031,7 +1094,7 @@ function CheckoutModal({
           {!split && method !== "mobile_money" && error && <p className="text-sm text-rose-600">{error}</p>}
           {split && error && <p className="text-sm text-rose-600">{error}</p>}
 
-          <button className="btn-primary w-full py-3 text-base" disabled={isBusy || cashDisabled || mmDisabled || splitDisabled} onClick={submit}>
+          <button className="btn-primary w-full py-3 text-base" disabled={isBusy || cashDisabled || mmDisabled || creditDisabled || splitDisabled} onClick={submit}>
             {state === "saving" ? <><Spinner size={18} /> Saving sale…</> : state === "pushing" ? <><Spinner size={18} /> Sending request…</> : !split && method === "mobile_money" ? (manualMode ? "Request payment" : "Send USSD & charge") : "Confirm & fiscalise"}
           </button>
         </div>
