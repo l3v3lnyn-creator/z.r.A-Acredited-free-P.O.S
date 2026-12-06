@@ -113,7 +113,7 @@ test("expected cash follows float, cash sales, refunds and pay-outs", async ({ p
   await expect(page.getByText("Balanced", { exact: true })).toBeVisible();
 
   await page.getByLabel("Counted cash").fill("97.00");
-  await expect(page.getByText("Variance").locator("..")).toContainText("ZMW 5.00");
+  await expect(page.getByText("Variance").locator("..")).toContainText("ZMW -5.00");
   await expect(page.getByText("Short", { exact: true })).toBeVisible();
 });
 ```

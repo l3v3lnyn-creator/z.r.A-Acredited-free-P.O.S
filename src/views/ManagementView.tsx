@@ -11,6 +11,7 @@ import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/Skeleton";
 import { localInvoices, localProducts, localCashTransactions } from "../lib/repo/reports";
 import { queueCashTransaction } from "../lib/repo/cash";
+import { shiftCashTotals, invoiceCash } from "../lib/shift";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
 import { ReceiptsReport } from "./ReceiptsReport";
@@ -802,6 +803,8 @@ function SummaryRow({ label, value, bold }: { label: string; value: string; bold
 function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: CashTransaction[]; toasts: Toasts }) {
   const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
   const [cashier, setCashier] = useState("all");
+  const [openingFloat, setOpeningFloat] = useState("0.00");
+  const [countedCash, setCountedCash] = useState("");
 
   const cashiers = useMemo(() => {
     const s = new Set<string>();
@@ -831,6 +834,18 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
   const expenses = shiftCash.filter((t) => t.type === "expense").reduce((s, x) => s + Number(x.amount), 0);
   const payIn = shiftCash.filter((t) => t.type === "pay_in").reduce((s, x) => s + Number(x.amount), 0);
   const payOut = shiftCash.filter((t) => t.type === "pay_out").reduce((s, x) => s + Number(x.amount), 0);
+
+  const cashSales = shiftSales.reduce((sum, sale) => sum + invoiceCash(sale), 0);
+  const totals = shiftCashTotals({
+    openingFloat: Number(openingFloat) || 0,
+    cashSales,
+    payIn,
+    payOut,
+    expenses,
+    countedCash: Number(countedCash) || 0,
+  });
+  const varianceLabel = totals.overShort === "balanced" ? "Balanced" : totals.overShort === "over" ? "Over" : "Short";
+  const varianceColor = totals.overShort === "over" ? "emerald" : totals.overShort === "short" ? "rose" : undefined;
 
   const reportRows = shiftSales.map((s) => ({
     time: formatDate(s.created_at), cashier: s.user_name, items: s.tot_item_cnt ?? s.lines.length,
@@ -870,6 +885,40 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
         <StatCard label="Pay out" value={formatMoney(payOut)} sub="Cash removed" color="amber" />
         <StatCard label="Expenses" value={formatMoney(expenses)} sub="This shift" color="rose" />
         <StatCard label="Net cash" value={formatMoney(payIn - payOut - expenses)} sub="Shift cash flow" color={payIn - payOut - expenses >= 0 ? "emerald" : "rose"} />
+      </div>
+      <div className="card p-4">
+        <h4 className="font-display text-sm font-bold text-ink-900">Cash reconciliation</h4>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="shift-opening-float" className="label">Opening float</label>
+            <input
+              id="shift-opening-float"
+              className="input"
+              type="number"
+              step="0.01"
+              inputMode="decimal"
+              value={openingFloat}
+              onChange={(e) => setOpeningFloat(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="shift-counted-cash" className="label">Counted cash</label>
+            <input
+              id="shift-counted-cash"
+              className="input"
+              type="number"
+              step="0.01"
+              inputMode="decimal"
+              value={countedCash}
+              onChange={(e) => setCountedCash(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <StatCard label="Expected cash" value={formatMoney(totals.expectedCash)} sub="Float + cash in - cash out" />
+          <StatCard label="Counted cash" value={formatMoney(Number(countedCash) || 0)} sub="Drawer count" />
+          <StatCard label="Variance" value={formatMoney(totals.variance)} sub={varianceLabel} color={varianceColor} />
+        </div>
       </div>
       {shiftSales.length === 0 ? <EmptyState title="No sales for this shift" description="Try a different date or cashier." /> : (
         <div className="card overflow-hidden">

@@ -57,13 +57,19 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
   const balanceDue = input.paymentMethod === "credit" ? Number((gross - deposit).toFixed(2)) : 0;
   const paymentStatus = balanceDue > 0 ? "credit" : "paid";
   const saleStatus = input.zraEnabled ? "pending" : "not_required";
+  const paidNow = input.paymentMethod === "credit" ? deposit : gross;
   const payments = input.payments && input.payments.length > 0
     ? input.payments.map((payment) => ({
         method: payment.method,
         amount: Number(payment.amount.toFixed(2)),
         ...(payment.reference ? { reference: payment.reference } : {}),
       }))
-    : null;
+    : paidNow > 0
+      ? [{
+          method: input.paymentMethod === "credit" ? ("cash" as const) : input.paymentMethod,
+          amount: Number(paidNow.toFixed(2)),
+        }]
+      : null;
 
   const invoiceLines: InvoiceLine[] = input.lines.map((l) => ({
     plu: l.plu,
@@ -169,7 +175,6 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
     }
   }
 
-  const paidNow = input.paymentMethod === "credit" ? deposit : gross;
   if (input.payments && input.payments.length > 0) {
     // Split tender: one payment row per method so the server sees the breakdown.
     for (const payment of input.payments) {
