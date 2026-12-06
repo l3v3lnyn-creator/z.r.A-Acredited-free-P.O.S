@@ -1,6 +1,6 @@
-# Command Palette (Phase 5) Implementation Plan
+﻿# Command Palette (Phase 5) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A cashier can press Ctrl+K (Cmd+K on a Mac), type a few letters, and jump to any screen they are allowed to open, without hunting through the header.
 
@@ -26,7 +26,7 @@
 4. Arrow keys must move the highlight without scrolling the page behind.
 5. Running a command must close the palette before the destination paints.
 
-Each is pinned by a test below: 1 is guaranteed by construction and asserted for the admin list in Task 1, 2–5 in Task 1's tests.
+Each is pinned by a test below: 1 is guaranteed by construction and asserted for the admin list in Task 1, 2â€“5 in Task 1's tests.
 
 ---
 
@@ -55,7 +55,7 @@ Each is pinned by a test below: 1 is guaranteed by construction and asserted for
   ```
 - Consumes: `visibleTabs` and `setTab` from `AppInner`; `useTheme().appearance` and `toggleAppearance`; `auth.signOut`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```ts
 // e2e/command-palette.spec.ts
@@ -105,27 +105,27 @@ test("Ctrl+K closes an open palette instead of stacking one", async ({ page }) =
 });
 ```
 
-- [ ] **Step 2: Run it and watch it fail**
+- [x] **Step 2: Run it and watch it fail**
 
 Run: `npx playwright test e2e/command-palette.spec.ts --reporter=list`
-Expected: FAIL — `Command palette` not found.
+Expected: FAIL â€” `Command palette` not found.
 
-- [ ] **Step 3: Implement `src/components/CommandPalette.tsx`**
+- [x] **Step 3: Implement `src/components/CommandPalette.tsx`**
 
 Filter with `label.toLowerCase().includes(q) || (keywords ?? "").toLowerCase().includes(q)`. Clamp the active index to the filtered length on every query change. On `ArrowDown`/`ArrowUp` call `preventDefault()` and wrap around; `Enter` runs `filtered[active]`; `Escape` calls `onClose`. Focus the search input when `open` becomes true. Render nothing when closed. The overlay closes on click; the panel is `role="dialog"` with `aria-modal="true"` and `aria-label="Command palette"`. The input has `aria-label="Search commands"` and `aria-controls`. The list is `role="listbox"` with `aria-label="Commands"`; each row is a `button` with `role="option"`, `aria-selected={index === active}`, the label, and the group as small right-aligned text. When the filter is empty, render `No matching commands`.
 
-- [ ] **Step 4: Wire it into `AppInner`**
+- [x] **Step 4: Wire it into `AppInner`**
 
 Add `const [paletteOpen, setPaletteOpen] = useState(false);` and `const { appearance, toggleAppearance } = useTheme();`. Add a `useEffect` keydown listener that toggles on `(e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k"` with `preventDefault()`, and removes itself on cleanup. Build `commands` from `visibleTabs`: id `nav-${t.id}`, label `Go to ${t.label}`, group `Navigate`, keywords `${t.id} ${t.label}`, run closes the palette then calls `setTab(t.id)`. Append `Toggle dark mode` / `Toggle light mode` (group `Appearance`, run toggles) and `Sign out` (group `Account`, run `auth.signOut`). Render `<CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />` inside the provider div.
 
 Add a header button before `AppearanceToggle`: `aria-label="Command palette"`, title `Command palette (Ctrl+K)`, a small search icon, and the `Ctrl K` hint on wide screens. Pass `onOpenPalette={() => setPaletteOpen(true)}` from `AppInner` to `Header`.
 
-- [ ] **Step 5: Run the test to verify it passes**
+- [x] **Step 5: Run the test to verify it passes**
 
 Run: `npx playwright test e2e/command-palette.spec.ts --reporter=list`
 Expected: PASS (three tests).
 
-- [ ] **Step 6: Verify types and commit**
+- [x] **Step 6: Verify types and commit**
 
 Run: `npx tsc -b --force`
 ```bash
@@ -137,17 +137,17 @@ git commit -m "feat: add command palette"
 
 ### Task 2: Verification
 
-- [ ] **Step 1: Full suite**
+- [x] **Step 1: Full suite**
 
 Run: `$env:E2E_EMAIL='e2e.run@lusaka.test'; $env:E2E_PASSWORD='E2eLusaka2026!'; npx playwright test --reporter=list`
 Expected: all tests pass, dark-mode contrast findings `0`.
 
-- [ ] **Step 2: Type check**
+- [x] **Step 2: Type check**
 
 Run: `npx tsc -b --force`
 Expected: exit 0.
 
-- [ ] **Step 3: Push and ledger**
+- [x] **Step 3: Push and ledger**
 
 ```bash
 git push origin master
