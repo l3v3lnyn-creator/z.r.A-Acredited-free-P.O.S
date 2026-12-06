@@ -16,7 +16,9 @@ import { useProducts } from "../hooks/useProducts";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useBusinessMode } from "../hooks/useBusinessMode";
 import { useDepartments } from "../hooks/useDepartments";
+import { useTableSort } from "../hooks/useTableSort";
 import { Modal } from "../components/Modal";
+import { SortableTh } from "../components/SortableTh";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { ListPageSkeleton } from "../components/Skeleton";
@@ -40,6 +42,17 @@ const PRODUCT_SHEET_COLUMNS = [
   "Product Name", "PLU", "Barcode", "Department", "VAT Category", "Price", "Stock",
   "Cost Price", "Reorder Point", "Min Stock", "Max Stock",
 ];
+
+function productSortValue(product: ZraProduct, key: string): string | number {
+  switch (key) {
+    case "plu": return product.plu;
+    case "barcode": return product.bar_code ?? "";
+    case "department": return product.department ?? "";
+    case "price": return Number(product.selling_incl);
+    case "stock": return Number(product.stock_quantity);
+    default: return product.name;
+  }
+}
 
 const PRODUCT_COLUMN_ALIASES: Record<string, string> = {
   name: "name", title: "name", product: "name", product_name: "name", productname: "name",
@@ -78,6 +91,8 @@ export function ProductsView({ toasts }: { toasts: Toasts }) {
     if (!q) return products;
     return products.filter((p) => p.name.toLowerCase().includes(q) || p.plu.toLowerCase().includes(q) || (p.bar_code && p.bar_code.toLowerCase().includes(q)));
   }, [products, query]);
+
+  const { sorted, sort, toggle } = useTableSort(filtered, { key: "name", direction: "asc" }, productSortValue);
 
   const unregisteredCount = products.filter((p) => !p.zra_registered).length;
 
@@ -147,14 +162,18 @@ export function ProductsView({ toasts }: { toasts: Toasts }) {
           <table className="hidden w-full text-sm md:table">
             <thead className="sticky top-0 z-10 bg-[#f8f6f1]/95 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500 backdrop-blur-sm">
               <tr className="border-b border-ink-200">
-                <th className="px-4 py-2 font-medium">Name</th><th className="px-4 py-2 font-medium">PLU</th>
-                <th className="px-4 py-2 font-medium">Barcode</th><th className="px-4 py-2 font-medium">{isRestaurant ? "Category" : "Dept"}</th>
-                <th className="px-4 py-2 font-medium">VAT</th><th className="px-4 py-2 text-right font-medium">Price</th>
-                <th className="px-4 py-2 text-right font-medium">Stock</th><th className="px-4 py-2 font-medium">ZRA</th><th className="px-4 py-2"></th><th className="px-4 py-2"></th>
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={toggle} />
+                <SortableTh label="PLU" sortKey="plu" sort={sort} onSort={toggle} />
+                <SortableTh label="Barcode" sortKey="barcode" sort={sort} onSort={toggle} />
+                <SortableTh label={isRestaurant ? "Category" : "Dept"} sortKey="department" sort={sort} onSort={toggle} />
+                <th className="px-4 py-2 font-medium">VAT</th>
+                <SortableTh label="Price" sortKey="price" sort={sort} onSort={toggle} align="right" />
+                <SortableTh label="Stock" sortKey="stock" sort={sort} onSort={toggle} align="right" />
+                <th className="px-4 py-2 font-medium">ZRA</th><th className="px-4 py-2"></th><th className="px-4 py-2"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-100">
-              {filtered.map((p) => (
+              {sorted.map((p) => (
                 <tr key={p.id} className="hover:bg-ink-50">
                   <td className="px-4 py-2.5 font-medium text-ink-900">
                   <div className="flex items-center gap-2.5">
@@ -182,7 +201,7 @@ export function ProductsView({ toasts }: { toasts: Toasts }) {
             </tbody>
           </table>
           <div className="divide-y divide-ink-100 md:hidden">
-            {filtered.map((p) => (
+            {sorted.map((p) => (
               <div key={p.id} className="flex items-center gap-3 px-4 py-3">
                 {p.image_url ? <img src={p.image_url} alt="" onError={handleImageError} className="h-10 w-10 flex-shrink-0 rounded object-cover" /> : <div className="h-10 w-10 flex-shrink-0 rounded bg-ink-100" />}
                 <div className="min-w-0 flex-1">
