@@ -882,6 +882,71 @@ export async function postSaleJournal(storeId: string, sale: SaleJournalInput): 
   }
 }
 
+export interface RefundJournalInput {
+  invoiceId: string;
+  date: string;
+  gross: number;
+  taxable: number;
+  tax: number;
+  paymentMethod: "cash" | "card" | "mobile_money" | "credit";
+  costOfGoods: number;
+  customerName?: string | null;
+  receiptNo?: string | null;
+}
+
+/** Reverse a sale in the ledger and put the returned goods back into stock. */
+export async function postRefundJournal(storeId: string, refund: RefundJournalInput): Promise<void> {
+  try {
+    await ensureChartOfAccounts(storeId);
+
+    const existing = (await db.journal_entries.where({ store_id: storeId }).toArray()).find(
+      (e) => e.source === "refund" && e.source_id === refund.invoiceId,
+    );
+    if (existing) return;
+
+    const gross = round2(refund.gross);
+    const tax = round2(refund.tax);
+
+    const accounts = await listAccounts(storeId);
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const salesAccount = byCode.get("4000");
+    const vatAccount = byCode.get("2100");
+    const cogsAccount = byCode.get("5000");
+    const inventoryAccount = byCode.get("1200");
+    const cashAccount = byCode.get(CASH_ACCOUNT_BY_METHOD[refund.paymentMethod]) ?? byCode.get("1000");
+
+    if (!salesAccount || !cashAccount) return;
+
+    const revenue = round2(gross - tax);
+    const lines: JournalLineInput[] = [];
+
+    // Reverse the original sale: debit revenue and VAT, credit the tender.
+    if (revenue !== 0) lines.push({ accountId: salesAccount.id, debit: revenue });
+    if (tax > 0 && vatAccount) lines.push({ accountId: vatAccount.id, debit: tax });
+    if (gross !== 0) lines.push({ accountId: cashAccount.id, credit: gross });
+
+    // Returned goods come back into inventory at cost.
+    if (refund.costOfGoods > 0 && cogsAccount && inventoryAccount) {
+      lines.push({ accountId: inventoryAccount.id, debit: round2(refund.costOfGoods) });
+      lines.push({ accountId: cogsAccount.id, credit: round2(refund.costOfGoods) });
+    }
+
+    const finalLines = lines.filter((l) => (l.debit ?? 0) > 0 || (l.credit ?? 0) > 0);
+    if (finalLines.length < 2) return;
+
+    await postJournal(storeId, {
+      date: refund.date,
+      memo: `Refund ${refund.receiptNo ?? ""}`.trim(),
+      reference: refund.receiptNo ?? null,
+      source: "refund",
+      sourceId: refund.invoiceId,
+      lines: finalLines,
+    });
+  } catch (err) {
+    console.warn("Could not post refund journal:", err);
+  }
+}
+
 // ── Employees & payroll ──────────────────────────────────────────────────────
 
 export interface EmployeeInput {

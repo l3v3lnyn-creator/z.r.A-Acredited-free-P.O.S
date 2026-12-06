@@ -63,6 +63,10 @@ export interface ReceiptPrintData {
   companyPhone?: string;
   cashierName?: string;
   customerName?: string;
+  /** True when this receipt is a credit note for a returned sale. */
+  refund?: boolean;
+  refundReason?: string | null;
+  originalReceiptNo?: string | null;
 }
 
 export function defaultPrinterSettings(): PrinterSettings {
@@ -979,7 +983,9 @@ export function buildReceiptHTML(
       ${printer.show_company_tin || printer.display_tax_number ? `<div class="sm">TPIN: ${escapeHtml(data.tpin || "—")}</div>` : ""}
     </div>
     <div class="dashed"></div>
-    ${printer.show_receipt_number || printer.display_invoice_number ? `<div class="row"><span>Receipt #:</span><span>${escapeHtml(data.localReceiptNo || (data.rcptNo != null ? String(data.rcptNo) : "Pending"))}</span></div>` : ""}
+    ${printer.show_receipt_number || printer.display_invoice_number ? `<div class="row"><span>${data.refund ? "Credit note #" : "Receipt #"}:</span><span>${escapeHtml(data.localReceiptNo || (data.rcptNo != null ? String(data.rcptNo) : "Pending"))}</span></div>` : ""}
+    ${data.refund && data.originalReceiptNo ? `<div class="row"><span>Original receipt:</span><span>${escapeHtml(data.originalReceiptNo)}</span></div>` : ""}
+    ${data.refund && data.refundReason ? `<div class="row"><span>Reason:</span><span>${escapeHtml(data.refundReason)}</span></div>` : ""}
     ${printer.show_datetime || printer.display_order_time ? `<div class="row"><span>Date:</span><span>${formatDate(data.createdAt)}</span></div>` : ""}
     ${printer.show_cashier_name || printer.display_staff_name ? `<div class="row"><span>Cashier:</span><span>${escapeHtml(cashier)}</span></div>` : ""}
     ${customerBlock}
@@ -1201,7 +1207,9 @@ function buildReceiptBody(
   builder.align("left");
   builder.divider();
   const showInvoice = printer.show_receipt_number || printer.display_invoice_number;
-  if (showInvoice) builder.row("Receipt #:", String(data.localReceiptNo || (data.rcptNo != null ? data.rcptNo : "Pending")));
+  if (showInvoice) builder.row(data.refund ? "Credit note #:" : "Receipt #:", String(data.localReceiptNo || (data.rcptNo != null ? data.rcptNo : "Pending")));
+  if (data.refund && data.originalReceiptNo) builder.row("Original receipt:", data.originalReceiptNo);
+  if (data.refund && data.refundReason) builder.row("Reason:", data.refundReason);
   if (printer.show_datetime || printer.display_order_time) builder.row("Date:", formatDate(data.createdAt));
   if (printer.show_cashier_name || printer.display_staff_name) builder.row("Cashier:", cashier);
   if ((printer.show_customer_name || printer.display_customer_info) && data.customerName) {

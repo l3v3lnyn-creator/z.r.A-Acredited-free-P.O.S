@@ -275,6 +275,7 @@ export type JournalSource =
   | "manual"
   | "opening"
   | "sale"
+  | "refund"
   | "payment"
   | "purchase"
   | "expense"

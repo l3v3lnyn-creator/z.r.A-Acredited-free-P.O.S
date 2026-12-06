@@ -2,7 +2,8 @@ import { db, newId, type LocalInvoice } from "../db";
 import { getDeviceId, nextReceiptNo } from "../device";
 import { noteLocalWrite } from "../sync/engine";
 import { makeOp, enqueueOps } from "../sync/queue";
-import { postSaleJournal, postJournal, ensureChartOfAccounts, listAccounts } from "../accounting";
+import { postSaleJournal, postRefundJournal, postJournal, ensureChartOfAccounts, listAccounts } from "../accounting";
+import { lineTax, lineTaxable } from "../money";
 import type { InvoiceLine, SalePayment, SalePaymentMethod, VatCategory } from "../types";
 
 export interface SaleLine {
@@ -13,6 +14,7 @@ export interface SaleLine {
   unitPrice: number;
   vatCat: VatCategory;
   lineTotal: number;
+  discountPercent?: number;
 }
 
 export type PaymentMethod = SalePaymentMethod;
@@ -76,9 +78,11 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
     qty: l.qty,
     description: l.name,
     lineTotal: Number(l.lineTotal.toFixed(2)),
-    discountPercent: 0,
+    discountPercent: Number(l.discountPercent ?? 0),
     recommendedRetail: Number(l.unitPrice.toFixed(2)),
     newQty: 0,
+    productId: l.productId,
+    vatCat: l.vatCat,
   }));
 
   const invoice: LocalInvoice = {
@@ -271,6 +275,251 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
   void noteLocalWrite(storeId);
 
   return { invoice, localReceiptNo, offline, balanceDue };
+}
+
+export interface RefundLineInput {
+  plu: string;
+  productId?: string;
+  description?: string;
+  qty: number;
+  unitPrice: number;
+  vatCat: VatCategory;
+}
+
+export interface CreateRefundInput {
+  storeId: string;
+  original: LocalInvoice;
+  lines: RefundLineInput[];
+  reason: string;
+  cashierName: string;
+  zraEnabled: boolean;
+  refundMethod: PaymentMethod;
+}
+
+export interface CreateRefundResult {
+  invoice: LocalInvoice;
+  localReceiptNo: string;
+}
+
+/**
+ * Return stock and money for a completed sale without touching the original
+ * receipt. The credit note is a normal invoice row with `refund = true` and a
+ * link back to the sale, so reports can net it off and the sync engine can push
+ * it exactly like a sale.
+ */
+export async function createRefund(input: CreateRefundInput): Promise<CreateRefundResult> {
+  const storeId = input.storeId;
+  const original = input.original;
+  const deviceId = getDeviceId();
+  const localid = newId();
+  const invoiceId = newId();
+  const localReceiptNo = await nextReceiptNo(storeId);
+  const now = new Date().toISOString();
+
+  const requested = input.lines.filter((l) => Number(l.qty) > 0);
+  if (requested.length === 0) throw new Error("Select at least one item to refund.");
+
+  // Resolve each line to a product so the stock movement can be queued even
+  // for sales taken before productId was stored on the invoice line.
+  const resolved = [] as Array<RefundLineInput & { productId?: string; costPrice: number }>;
+  for (const line of requested) {
+    const product = line.productId
+      ? await db.products.get(line.productId)
+      : await db.products.where({ store_id: storeId, plu: line.plu }).first();
+    resolved.push({
+      ...line,
+      qty: Number(line.qty),
+      unitPrice: Number(line.unitPrice),
+      productId: product?.id ?? line.productId,
+      costPrice: Number(product?.cost_price ?? 0),
+    });
+  }
+
+  let gross = 0;
+  let taxable = 0;
+  let tax = 0;
+  let itemCount = 0;
+
+  const invoiceLines: InvoiceLine[] = resolved.map((line) => {
+    const lineTotal = Number((line.unitPrice * line.qty).toFixed(2));
+    gross += lineTotal;
+    taxable += lineTaxable(line.unitPrice, line.qty, line.vatCat);
+    tax += lineTax(line.unitPrice, line.qty, line.vatCat);
+    itemCount += line.qty;
+    return {
+      plu: line.plu,
+      qty: line.qty,
+      description: line.description,
+      lineTotal,
+      discountPercent: 0,
+      recommendedRetail: Number(line.unitPrice.toFixed(2)),
+      newQty: 0,
+      productId: line.productId,
+      vatCat: line.vatCat,
+    };
+  });
+
+  gross = Number(gross.toFixed(2));
+  taxable = Number(taxable.toFixed(2));
+  tax = Number(tax.toFixed(2));
+
+  const invoice: LocalInvoice = {
+    id: invoiceId,
+    store_id: storeId,
+    localid,
+    local_receipt_no: localReceiptNo,
+    device_id: deviceId,
+    tpin: original.tpin ?? "",
+    user_name: input.cashierName,
+    lines: invoiceLines,
+    rcpt_no: null,
+    refund: true,
+    refund_reason: input.reason,
+    original_invoice_id: original.id,
+    processed: false,
+    sale_status: input.zraEnabled ? "pending" : "not_required",
+    kind: "CREDIT_NOTE",
+    sales_type: "N",
+    tot_item_cnt: itemCount,
+    tot_taxbl_amt: taxable,
+    tot_tax_amt: tax,
+    tot_amt: gross,
+    location_id: original.location_id ?? null,
+    payment_status: "paid",
+    balance_due: 0,
+    pos_customer_id: original.pos_customer_id ?? null,
+    customer_name: original.customer_name ?? null,
+    created_at: now,
+    updated_at: now,
+    sync_state: "pending",
+  };
+
+  const invoiceOp = makeOp({
+    storeId,
+    deviceId,
+    entity: "invoice",
+    entityId: invoiceId,
+    op: "insert",
+    payload: {
+      id: invoiceId,
+      localid,
+      local_receipt_no: localReceiptNo,
+      device_id: deviceId,
+      tpin: original.tpin ?? "",
+      user_name: input.cashierName,
+      lines: invoiceLines,
+      refund: true,
+      refund_reason: input.reason,
+      original_invoice_id: original.id,
+      processed: false,
+      sale_status: invoice.sale_status,
+      kind: "CREDIT_NOTE",
+      sales_type: "N",
+      tot_item_cnt: itemCount,
+      tot_taxbl_amt: taxable,
+      tot_tax_amt: tax,
+      tot_amt: gross,
+      location_id: original.location_id ?? null,
+      payment_status: "paid",
+      balance_due: 0,
+      pos_customer_id: original.pos_customer_id ?? null,
+      customer_name: original.customer_name ?? null,
+      created_at_client: now,
+    },
+  });
+
+  const ops = [invoiceOp];
+
+  for (const line of resolved) {
+    if (!line.productId) continue;
+    const movementId = newId();
+    ops.push(
+      makeOp({
+        storeId,
+        deviceId,
+        entity: "stock_movement",
+        entityId: movementId,
+        op: "insert",
+        payload: {
+          id: movementId,
+          product_id: line.productId,
+          location_id: original.location_id ?? null,
+          delta: line.qty,
+          reason: "return",
+          invoice_localid: localid,
+          reference: original.local_receipt_no ?? original.localid,
+          device_id: deviceId,
+        },
+        dependsOn: [invoiceOp.op_id],
+      }),
+    );
+  }
+
+  await db.transaction(
+    "rw",
+    db.invoices,
+    db.outbox,
+    db.products,
+    db.stock_levels,
+    db.customers,
+    async () => {
+      await db.invoices.put(invoice);
+      await enqueueOps(ops);
+
+      for (const line of resolved) {
+        if (!line.productId) continue;
+        const product = await db.products.get(line.productId);
+        if (!product) continue;
+        await db.products.update(line.productId, {
+          stock_quantity: Number(product.stock_quantity ?? 0) + line.qty,
+          updated_at: now,
+        });
+
+        if (original.location_id) {
+          const level = await db.stock_levels
+            .where({ store_id: storeId, product_id: line.productId, location_id: original.location_id })
+            .first();
+          if (level) {
+            await db.stock_levels.update(level.id, {
+              quantity: Number(level.quantity ?? 0) + line.qty,
+              updated_at: now,
+            });
+          }
+        }
+      }
+
+      // A return against a credit sale reduces what the customer still owes.
+      if (original.pos_customer_id && original.payment_status === "credit") {
+        const customer = await db.customers.get(original.pos_customer_id);
+        if (customer) {
+          await db.customers.update(customer.id, {
+            balance: Math.max(0, Number(customer.balance ?? 0) - gross),
+            updated_at: now,
+          });
+        }
+      }
+    },
+  );
+
+  const costOfGoods = Number(
+    resolved.reduce((sum, line) => sum + line.costPrice * line.qty, 0).toFixed(2),
+  );
+
+  await postRefundJournal(storeId, {
+    invoiceId,
+    date: now.slice(0, 10),
+    gross,
+    taxable,
+    tax,
+    paymentMethod: input.refundMethod,
+    costOfGoods,
+    customerName: original.customer_name ?? null,
+    receiptNo: localReceiptNo,
+  });
+
+  void noteLocalWrite(storeId);
+
+  return { invoice, localReceiptNo };
 }
 
 export async function listInvoices(

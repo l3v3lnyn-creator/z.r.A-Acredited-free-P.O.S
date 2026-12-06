@@ -99,8 +99,9 @@ test.describe("refunds and returns", () => {
     // Open the sale and return one unit.
     await page.locator('button[aria-label="Sales"]').click();
     await expect(page.locator("table")).toBeVisible({ timeout: 45_000 });
-    await page.getByText(name, { exact: false }).first().click();
+    await page.locator("table tbody tr").first().click();
     await expect(page.getByRole("dialog").filter({ hasText: "Receipt" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("dialog").getByText(name, { exact: false }).first()).toBeVisible();
 
     await page.getByRole("button", { name: "Refund", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Refund sale" })).toBeVisible();
