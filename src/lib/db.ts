@@ -209,6 +209,16 @@ export interface LocalMember {
   is_active: boolean;
 }
 
+/** A cart parked on this till so the cashier can serve the next customer. */
+export interface HeldCart {
+  id: string;
+  store_id: string;
+  location_id: string | null;
+  label: string;
+  created_at: number;
+  lines: Array<{ product: ZraProduct; qty: number }>;
+}
+
 // ── Accounting ───────────────────────────────────────────────────────────────
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
@@ -407,6 +417,7 @@ export class PosDatabase extends Dexie {
   journal_lines!: Table<LocalJournalLine, string>;
   employees!: Table<LocalEmployee, string>;
   payroll_runs!: Table<LocalPayrollRun, string>;
+  held_carts!: Table<HeldCart, string>;
 
   constructor() {
     super("lusaka-pos");
@@ -469,6 +480,10 @@ export class PosDatabase extends Dexie {
     // WnO-style role permissions, cached so access rules work offline.
     this.version(10).stores({
       role_permissions: "id, store_id, role, function_id, [store_id+role]",
+    });
+    // Carts parked on this till, so a cashier can serve the next customer.
+    this.version(11).stores({
+      held_carts: "id, store_id, location_id, created_at, [store_id+location_id]",
     });
   }
 }

@@ -17,6 +17,9 @@ import { useSync } from "../hooks/useSync";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useQuickKeys } from "../hooks/useQuickKeys";
 import { useRegisterShortcuts } from "../hooks/useRegisterShortcuts";
+import { useHeldCarts } from "../hooks/useHeldCarts";
+import { holdCart, deleteHeldCart, heldCartTotal } from "../lib/repo/heldCarts";
+import type { HeldCart } from "../lib/db";
 import { Modal } from "../components/Modal";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Spinner } from "../components/Spinner";
@@ -42,7 +45,11 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const storeId = getActiveStoreId();
+  const heldLocationId = locationId && locationId !== "all" ? locationId : null;
+  const { held, reload: reloadHeld } = useHeldCarts(storeId, heldLocationId);
 
   useEffect(() => {
     try { sessionStorage.setItem("pos-cart", JSON.stringify(cart)); } catch { /* ignore */ }
@@ -72,10 +79,37 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   });
   const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
   const clearCart = () => setCart([]);
-  const quickKeys = useQuickKeys(getActiveStoreId(), products);
+  const holdCurrentSale = async () => {
+    if (cart.length === 0) return;
+    if (!storeId) { toasts.error("No active store"); return; }
+    const itemCount = cart.reduce((sum, line) => sum + line.qty, 0);
+    try {
+      await holdCart(storeId, heldLocationId, cart, `${itemCount} item${itemCount === 1 ? "" : "s"}`);
+      clearCart();
+      await reloadHeld();
+      toasts.success("Sale held");
+    } catch {
+      toasts.error("Could not hold the sale");
+    }
+  };
+
+  const recallSale = async (sale: HeldCart) => {
+    if (cart.length > 0 && !window.confirm("Replace the current sale with this held sale?")) return;
+    setCart(sale.lines);
+    await deleteHeldCart(sale.id);
+    await reloadHeld();
+    setHeldOpen(false);
+    toasts.success("Sale recalled");
+  };
+
+  const removeHeld = async (id: string) => {
+    await deleteHeldCart(id);
+    await reloadHeld();
+  };
+  const quickKeys = useQuickKeys(storeId, products);
 
   useRegisterShortcuts({
-    enabled: !checkoutOpen && !receipt && !scanOpen && !helpOpen,
+    enabled: !checkoutOpen && !receipt && !scanOpen && !helpOpen && !heldOpen,
     onPay: () => { if (cart.length > 0) setCheckoutOpen(true); },
     onRemoveFirst: () => setCart((c) => c.slice(1)),
     onHelp: () => setHelpOpen(true),
@@ -465,6 +499,15 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           >
             ?
           </button>
+          <button
+            type="button"
+            onClick={() => setHeldOpen(true)}
+            aria-label={held.length > 0 ? `Held sales (${held.length})` : "Held sales"}
+            title="Held sales"
+            className="btn-outline flex-shrink-0 whitespace-nowrap px-2.5 text-xs"
+          >
+            Held{held.length > 0 ? ` (${held.length})` : ""}
+          </button>
         </div>
         {!zraSettingsLoading && !zraSettings.enabled && (
           <div className="mx-3 mt-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-600">
@@ -529,7 +572,12 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       <aside className="flex max-h-[45vh] flex-col border-t border-ink-200/70 bg-white md:max-h-none md:w-[360px] md:border-l md:border-t-0">
         <div className="flex flex-shrink-0 items-center justify-between border-b border-ink-200/70 px-4 py-3">
           <h2 className="font-display text-sm font-bold text-ink-900">Current sale<span className="ml-2 font-sans text-xs font-medium text-ink-400">({cart.length})</span></h2>
-          {cart.length > 0 && <button className="btn-ghost text-xs text-rose-600" onClick={clearCart}>Clear</button>}
+          {cart.length > 0 && (
+            <div className="flex items-center gap-1">
+              <button className="btn-ghost text-xs" onClick={() => void holdCurrentSale()}>Hold sale</button>
+              <button className="btn-ghost text-xs text-rose-600" onClick={clearCart}>Clear</button>
+            </div>
+          )}
         </div>
         <div className="flex-1 overflow-y-auto">
           {cart.length === 0 ? (
@@ -603,6 +651,28 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
             </li>
           ))}
         </ul>
+      </Modal>
+      <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" size="sm">
+        {held.length === 0 ? (
+          <p className="text-sm text-ink-500">No held sales</p>
+        ) : (
+          <ul className="space-y-2">
+            {held.map((sale) => (
+              <li key={sale.id} className="flex items-center justify-between gap-3 rounded-xl border border-ink-200/70 bg-white px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink-900">{sale.label}</p>
+                  <p className="text-xs tabular-nums text-ink-400">
+                    {new Date(sale.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {formatMoney(heldCartTotal(sale))}
+                  </p>
+                </div>
+                <div className="flex flex-shrink-0 gap-1">
+                  <button className="btn-primary text-xs" onClick={() => void recallSale(sale)}>Recall</button>
+                  <button className="btn-ghost text-xs text-rose-600" onClick={() => void removeHeld(sale.id)}>Delete</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </Modal>
       {receipt && <ReceiptModal data={receipt} onClose={() => setReceipt(null)} />}
     </div>
