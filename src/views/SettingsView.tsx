@@ -217,6 +217,12 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
+  useEffect(() => {
+    if (open !== "sync") return;
+    const storeId = getActiveStoreId();
+    if (storeId) void listOpenConflicts(storeId).then(setConflicts);
+  }, [open]);
+
   const saveZra = async (): Promise<boolean> => {
     if (!zra) return false;
     setSavingZra(true);

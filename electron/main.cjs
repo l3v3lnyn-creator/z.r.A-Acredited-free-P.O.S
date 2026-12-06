@@ -100,6 +100,32 @@ function saveWindowState(win) {
 // app:// protocol
 // ---------------------------------------------------------------------------
 
+// Only the bundled shell and Supabase may be reached. Inline styles are needed
+// by React/Tailwind, and data/blob images by the receipt QR code and printer
+// previews. This is applied to every app:// response so a compromised renderer
+// cannot pull remote scripts.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  "media-src 'self' blob: data:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+async function respondWithCsp(target) {
+  const response = await net.fetch(pathToFileURL(target).toString());
+  const headers = new Headers(response.headers);
+  headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  return new Response(response.body, { status: response.status, headers });
+}
+
 function registerAppProtocol() {
   protocol.handle(APP_SCHEME, async (request) => {
     try {
@@ -122,7 +148,7 @@ function registerAppProtocol() {
         target = path.join(DIST_DIR, "index.html");
       }
 
-      return net.fetch(pathToFileURL(target).toString());
+      return await respondWithCsp(target);
     } catch (err) {
       return new Response(`Failed to load resource: ${err}`, { status: 500 });
     }
