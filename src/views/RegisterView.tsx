@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { db } from "../lib/db";
 import type { InvoiceLine, ZraInvoice, ZraProduct } from "../lib/types";
@@ -665,11 +665,13 @@ function CheckoutModal({
   const [manualMode, setManualMode] = useState<boolean | null>(null);
   const [businessMsisdn, setBusinessMsisdn] = useState<string | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setMethod("cash"); setTendered(total.toFixed(2)); setMsisdn(""); setError(null); setState("form");
       setManualMode(null); setBusinessMsisdn(null); setPendingRef(null);
+      submittingRef.current = false;
       getMmConfig().then((cfg) => {
         if (cfg) setManualMode(cfg.manual_mode);
       }).catch(() => setManualMode(true));
@@ -681,7 +683,10 @@ function CheckoutModal({
     return t > total ? t - total : 0;
   })();
 
-  const quickCash = [total, Math.ceil(total / 10) * 10, Math.ceil(total / 50) * 50, Math.ceil(total / 100) * 100];
+  const cashNotes = useMemo(() => {
+    const notes = [20, 50, 100, 200, 500].filter((n) => n >= total);
+    return Array.from(new Set([total, ...notes].map((n) => Number(n.toFixed(2)))));
+  }, [total]);
 
   const submit = async () => {
     if (method === "mobile_money") {
@@ -736,6 +741,22 @@ function CheckoutModal({
   const cashDisabled = method === "cash" && (parseFloat(tendered) || 0) < total;
   const mmDisabled = method === "mobile_money" && !msisdn.trim();
 
+  useEffect(() => {
+    if (!open || state !== "form") return;
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F4") return;
+      if (isBusy || cashDisabled || mmDisabled) return;
+      event.preventDefault();
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      void submit().finally(() => { submittingRef.current = false; });
+    };
+
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, state, isBusy, cashDisabled, mmDisabled, submit]);
+
   return (
     <Modal open={open} onClose={() => !isBusy && onClose()} title="Complete sale" size="sm">
       {state === "waiting" ? (
@@ -769,13 +790,13 @@ function CheckoutModal({
           {method === "cash" && (
             <div>
               <span className="label">Amount tendered</span>
-              <input className="input" type="number" step="0.01" value={tendered} onChange={(e) => setTendered(e.target.value)} />
+              <input aria-label="Amount tendered" className="input" type="number" step="0.01" value={tendered} onChange={(e) => setTendered(e.target.value)} />
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {Array.from(new Set(quickCash.map((n) => Number(n.toFixed(2))))).map((n) => (
+                {cashNotes.map((n) => (
                   <button key={n} onClick={() => setTendered(n.toFixed(2))} className="chip border border-ink-200 bg-white text-ink-700 hover:bg-ink-50">{formatMoney(n)}</button>
                 ))}
               </div>
-              {change > 0 && <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>}
+              <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>
             </div>
           )}
 
