@@ -51,6 +51,7 @@ import { useRolePermissions } from "./hooks/useRolePermissions";
 import { canViewTab, hasPrivilege, type PermissionTab } from "./lib/permissions";
 import { Spinner } from "./components/Spinner";
 import { SyncStatus, OfflineBanner } from "./components/SyncStatus";
+import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { useTheme } from "./hooks/useTheme";
 import { setActiveStoreId } from "./lib/activeStore";
 import { initSync } from "./lib/sync/engine";
@@ -158,6 +159,8 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
   const { mode, isRestaurant, isHospitality, isPharmacy, isMechanic, isServices, getEnvMeta } = useBusinessMode();
   const isServiceMode = isRestaurant || isHospitality || isMechanic || isServices;
   const activeStoreId = auth.user!.activeStoreId ?? auth.user!.stores[0].id;
+  const { appearance, toggleAppearance } = useTheme();
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const TAB_META = isHospitality ? HOSPITALITY_TABS : isServiceMode ? RESTAURANT_TABS : RETAIL_TABS;
 
@@ -171,6 +174,36 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
       : ROLE_ACCESS[id].includes(auth.user!.role);
 
   const visibleTabs = TAB_META.filter((t) => canOpenTab(t.id));
+
+  // Ctrl+K / Cmd+K opens the palette; pressing it again closes it.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const paletteCommands: CommandItem[] = [
+    ...visibleTabs.map((t) => ({
+      id: `nav-${t.id}`,
+      label: `Go to ${t.label}`,
+      group: "Navigate",
+      keywords: `${t.id} ${t.label}`,
+      run: () => setTab(t.id),
+    })),
+    {
+      id: "toggle-appearance",
+      label: `Switch to ${appearance === "dark" ? "light" : "dark"} mode`,
+      group: "Appearance",
+      keywords: "theme dark light",
+      run: toggleAppearance,
+    },
+    { id: "sign-out", label: "Sign out", group: "Account", keywords: "logout exit", run: auth.signOut },
+  ];
 
   // If current tab is not allowed for this role or not in current mode's tabs, fall back.
   // A role with no screens must never fall through to the register till.
@@ -216,6 +249,7 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
           onSwitchStore={auth.switchStore}
           onSignOut={auth.signOut}
           mode={mode}
+          onOpenPalette={() => setPaletteOpen(true)}
         />
         <OfflineBanner />
         <main ref={mainRef} className="app-main min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
@@ -262,6 +296,11 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
         </main>
         <BottomNav tab={activeTab} setTab={setTab} tabs={visibleTabs} />
         <ToastStack toasts={toasts.toasts} />
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          commands={paletteCommands}
+        />
       </div>
     </ActiveLocationProvider>
   );
@@ -277,6 +316,7 @@ function Header({
   onSwitchStore,
   onSignOut,
   mode,
+  onOpenPalette,
 }: {
   tab: Tab;
   setTab: (t: Tab) => void;
@@ -287,6 +327,7 @@ function Header({
   onSwitchStore: (storeId: string) => Promise<{ ok: boolean; error?: string }>;
   onSignOut: () => void;
   mode: string;
+  onOpenPalette: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const navRef = useRef<HTMLElement | null>(null);
@@ -338,6 +379,16 @@ function Header({
           );
         })}
       </nav>
+
+      <button
+        onClick={onOpenPalette}
+        aria-label="Command palette"
+        title="Command palette (Ctrl+K)"
+        className="flex h-8 flex-shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-2.5 text-white/75 backdrop-blur-sm transition hover:border-white/25 hover:bg-white/15 hover:text-white"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+        <span className="hidden text-[10px] font-semibold tracking-[0.08em] text-white/50 3xl:inline">Ctrl K</span>
+      </button>
 
       <AppearanceToggle />
 
