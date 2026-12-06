@@ -20,8 +20,18 @@ function deviceCodeKey(storeId: string): string {
   return `device_code:${storeId}`;
 }
 
+/**
+ * A code that is unique to this installation before the server has named it.
+ * It deliberately does not look like the server's `T01`, `T02` sequence, so two
+ * tills that both start offline can never mint the same receipt prefix.
+ */
+function offlineDeviceCode(): string {
+  const id = getDeviceId().replace(/[^a-z0-9]/gi, "").toUpperCase();
+  return `X${id.slice(0, 6) || "LOCAL"}`;
+}
+
 export async function getCachedDeviceCode(storeId: string): Promise<string> {
-  return getMeta<string>(deviceCodeKey(storeId), "T01");
+  return getMeta<string>(deviceCodeKey(storeId), offlineDeviceCode());
 }
 
 /**
@@ -64,9 +74,25 @@ export async function nextReceiptNo(storeId: string): Promise<string> {
   const code = await getCachedDeviceCode(storeId);
   const key = `receipt_counter:${storeId}`;
 
-  const next = await db.transaction("rw", db.meta, async () => {
+  const next = await db.transaction("rw", db.meta, db.invoices, async () => {
     const row = await db.meta.get(key);
-    const value = (Number(row?.value) || 0) + 1;
+    let value = Number(row?.value) || 0;
+
+    // A cleared cache starts the counter at zero, but this till may already
+    // have issued receipts that were pulled back from the server. Continue
+    // from the highest number for this device instead of repeating it.
+    if (value === 0) {
+      const prefix = `${code}-`;
+      const invoices = await db.invoices.where({ store_id: storeId }).toArray();
+      for (const invoice of invoices) {
+        const no = invoice.local_receipt_no;
+        if (!no || !no.startsWith(prefix)) continue;
+        const n = Number(no.slice(prefix.length));
+        if (Number.isFinite(n) && n > value) value = n;
+      }
+    }
+
+    value += 1;
     await db.meta.put({ key, value });
     return value;
   });

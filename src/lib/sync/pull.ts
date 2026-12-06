@@ -6,6 +6,7 @@ import {
   type LocalPurchaseOrderItem,
   type LocalRestaurantOrder,
   type LocalRolePermission,
+  type LocalShiftClosure,
 } from "../db";
 import { supabase } from "../supabase";
 import { cacheListRow, LIST_TABLES, type ListTable } from "../repo/lists";
@@ -325,6 +326,25 @@ async function applyPage(key: string, page: TablePage): Promise<number> {
       return rows.length;
     case "cash_transactions":
       for (const r of rows) await db.cash_transactions.put(r as never);
+      return rows.length;
+    case "shift_closures":
+      for (const r of rows) {
+        // A closure counted on this till wins until its op has been applied.
+        if (await hasPendingWrite("shift_closure", r.id)) continue;
+        await db.shift_closures.put({
+          ...(r as unknown as LocalShiftClosure),
+          opening_float: Number(r.opening_float ?? 0),
+          cash_sales: Number(r.cash_sales ?? 0),
+          pay_in: Number(r.pay_in ?? 0),
+          pay_out: Number(r.pay_out ?? 0),
+          expenses: Number(r.expenses ?? 0),
+          expected_cash: Number(r.expected_cash ?? 0),
+          counted_cash: Number(r.counted_cash ?? 0),
+          variance: Number(r.variance ?? 0),
+          note: (r.note as string | null) ?? null,
+          sync_state: "synced",
+        });
+      }
       return rows.length;
     case "restaurant_table_groups":
     case "restaurant_kitchen_displays":

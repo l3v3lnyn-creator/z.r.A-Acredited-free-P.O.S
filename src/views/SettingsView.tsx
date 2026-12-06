@@ -20,11 +20,13 @@ import {
 import { buildDiagnosticsReport } from "../lib/diagnostics";
 import { queueListDelete, queueListSave, refreshListRows } from "../lib/repo/lists";
 import { queueLocationSave } from "../lib/repo/catalog";
+import { listOpenConflicts, resolveKeepLocal, resolveUseServer } from "../lib/repo/conflicts";
 import { newId } from "../lib/db";
+import type { ConflictRow } from "../lib/db";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
 import type { Toasts } from "../hooks/useToasts";
 
-type Section = "environment" | "company" | "locations" | "printer" | "other" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
+type Section = "environment" | "company" | "locations" | "printer" | "other" | "sync" | "zra" | "mtn" | "airtel" | "zamtel" | "shared" | "tableGroups" | "kitchenDisplay" | "courses" | "modifiers" | "paymentMethods" | "itemSharing" | "";
 type ZraProvider = "digitax" | "vsdc";
 
 function hasDigitaxKey(value: string | null | undefined): boolean {
@@ -54,6 +56,8 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingOther, setSavingOther] = useState(false);
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
+  const [conflicts, setConflicts] = useState<ConflictRow[]>([]);
+  const [resolvingConflict, setResolvingConflict] = useState<string | null>(null);
 
   // Restaurant-specific state
   const [tableGroups, setTableGroups] = useState<{ id: string; name: string; active: boolean }[]>([]);
@@ -154,6 +158,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
         setPrinter(prC);
         setOther(otC);
         setLocations(locsC);
+        setConflicts(await listOpenConflicts(storeId));
       }
       setLoading(false);
       return;
@@ -191,7 +196,23 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     } else {
       setLocations((locRes.data as InventoryLocation[]) ?? []);
     }
+    if (storeId) setConflicts(await listOpenConflicts(storeId));
     setLoading(false);
+  };
+
+  const resolveConflict = async (conflict: ConflictRow, choice: "local" | "server") => {
+    setResolvingConflict(conflict.id);
+    try {
+      if (choice === "local") await resolveKeepLocal(conflict);
+      else await resolveUseServer(conflict);
+      const storeId = getActiveStoreId();
+      if (storeId) setConflicts(await listOpenConflicts(storeId));
+      toasts.success(choice === "local" ? "Kept this till's version" : "Took the server version");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not resolve the conflict");
+    } finally {
+      setResolvingConflict(null);
+    }
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
@@ -1074,6 +1095,53 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                   {exportingDiagnostics ? <Spinner size={16} /> : null}Export diagnostics
                 </button>
               </div>
+            </div>
+          </SectionCard>
+
+          {/* Sync */}
+          <SectionCard title="Sync" isOpen={open === "sync"} onToggle={() => setOpen(open === "sync" ? "" : "sync")}>
+            <div className="space-y-3">
+              <p className="text-sm text-ink-600">
+                Sales and settings are queued on this till and uploaded when the connection is available. If another
+                device changed the same record first, it waits here until you choose which version to keep.
+              </p>
+              {conflicts.length === 0 ? (
+                <div className="rounded-xl border border-ink-200 bg-ink-50/60 p-3 text-sm text-ink-500">
+                  No conflicts. Everything is merged.
+                </div>
+              ) : (
+                conflicts.map((conflict) => (
+                  <div key={conflict.id} className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-ink-800">
+                          {conflict.entity} changed on another till
+                        </p>
+                        <p className="text-xs text-ink-600">{conflict.reason}</p>
+                        <p className="mt-1 text-xs text-ink-400">
+                          {new Date(conflict.created_at).toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="flex flex-shrink-0 gap-2">
+                        <button
+                          className="btn-outline text-xs"
+                          disabled={resolvingConflict === conflict.id}
+                          onClick={() => void resolveConflict(conflict, "server")}
+                        >
+                          Use server
+                        </button>
+                        <button
+                          className="btn-primary text-xs"
+                          disabled={resolvingConflict === conflict.id}
+                          onClick={() => void resolveConflict(conflict, "local")}
+                        >
+                          Keep mine
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </SectionCard>
 
