@@ -57,6 +57,15 @@ export interface InvoiceLine {
   discountPercent?: number; recommendedRetail?: number; expire?: string; newQty?: number;
 }
 
+export type SalePaymentMethod = "cash" | "card" | "mobile_money" | "credit";
+
+/** One tender line. A sale with more than one is a split payment. */
+export interface SalePayment {
+  method: SalePaymentMethod;
+  amount: number;
+  reference?: string | null;
+}
+
 export interface ZraInvoice {
   id: string; localid: string; invoice_number: string | null; tpin: string;
   user_name: string; lines: InvoiceLine[]; rcpt_no: number | null;
@@ -77,6 +86,7 @@ export interface ZraInvoice {
   local_receipt_no?: string | null;
   customer_name?: string | null;
   payment_status: string; balance_due: number;
+  payments?: SalePayment[] | null;
 }
 
 export interface ZraCustomer {

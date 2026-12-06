@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { db } from "../lib/db";
-import type { InvoiceLine, ZraInvoice, ZraProduct } from "../lib/types";
+import type { InvoiceLine, SalePayment, ZraInvoice, ZraProduct } from "../lib/types";
 import { formatMoney, lineNet, lineTax, lineTaxable, genLocalId, vatLabel } from "../lib/money";
 import { fiscaliseInvoice, mapFiscalResponse, getSaleDetails, buildZraReceiptUrl } from "../lib/zra";
 import { requestPayment, pollPaymentStatus, confirmPayment, cancelPayment, getMmConfig, type MmProvider } from "../lib/mobileMoney";
@@ -137,6 +137,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     _tendered: number,
     mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean },
     credit?: { customerId: string; customerName: string; deposit: number },
+    payments?: SalePayment[],
   ) => {
     if (cart.length === 0) return;
 
@@ -154,7 +155,11 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     const tpinVal = zraEnabled ? zraSettings.tpin : "";
     const branchId = zraEnabled ? zraSettings.branchId : "";
     const sandbox = zraEnabled && zraSettings.environment === "sandbox";
-    const paymentTypeCode = paymentMethod === "mobile_money" ? "06" : paymentMethod === "card" ? "05" : "01";
+    // A split sale still needs one ZRA payment code; use the largest tender.
+    const primaryMethod = payments && payments.length > 0
+      ? payments.reduce((best, payment) => (payment.amount > best.amount ? payment : best)).method
+      : paymentMethod;
+    const paymentTypeCode = primaryMethod === "mobile_money" ? "06" : primaryMethod === "card" ? "05" : "01";
     const isMobileMoney = paymentMethod === "mobile_money" && !!mmRef;
 
     // ── Mobile money is online-only: confirmation needs the provider API.
@@ -253,9 +258,10 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         taxable: Number(totals.taxable.toFixed(2)),
         tax: Number(totals.tax.toFixed(2)),
         total: Number(totals.gross.toFixed(2)),
-        paymentMethod,
+        paymentMethod: payments && payments.length > 0 ? "split" : paymentMethod,
         tendered: 0,
         change: 0,
+        payments,
         tpin: tpinVal,
         rcptNo: zraEnabled ? mapped.rcpt_no ?? null : localRcptNo,
         sdcId: mapped.sdc_id ?? null,
@@ -293,8 +299,11 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         lineTotal: lineNet(l.product.selling_incl, l.qty),
       })),
       totals,
-      paymentMethod: (paymentMethod === "credit" ? "credit" : paymentMethod === "card" ? "card" : "cash") as PaymentMethod,
+      paymentMethod: (payments && payments.length > 0
+        ? primaryMethod
+        : paymentMethod === "credit" ? "credit" : paymentMethod === "card" ? "card" : "cash") as PaymentMethod,
       tendered: _tendered,
+      payments,
       zraEnabled,
       locationId: locationId && locationId !== "all" ? locationId : null,
       customerId: credit?.customerId ?? null,
@@ -396,9 +405,10 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       taxable: Number(totals.taxable.toFixed(2)),
       tax: Number(totals.tax.toFixed(2)),
       total: Number(totals.gross.toFixed(2)),
-      paymentMethod,
+      paymentMethod: payments && payments.length > 0 ? "split" : paymentMethod,
       tendered: paymentMethod === "cash" ? _tendered : 0,
       change: paymentMethod === "cash" ? Math.max(0, _tendered - totals.gross) : 0,
+      payments,
       tpin: tpinVal,
       rcptNo: zraEnabled ? mapped.rcpt_no ?? null : null,
       localReceiptNo: zraEnabled ? null : result.localReceiptNo,
@@ -724,7 +734,7 @@ function CheckoutModal({
   open, onClose, total, onComplete,
 }: {
   open: boolean; onClose: () => void; total: number;
-  onComplete: (method: string, tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }) => Promise<void>;
+  onComplete: (method: string, tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }, credit?: { customerId: string; customerName: string; deposit: number }, payments?: SalePayment[]) => Promise<void>;
 }) {
   const [method, setMethod] = useState("cash");
   const [tendered, setTendered] = useState("");
@@ -735,12 +745,16 @@ function CheckoutModal({
   const [manualMode, setManualMode] = useState<boolean | null>(null);
   const [businessMsisdn, setBusinessMsisdn] = useState<string | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
+  const [split, setSplit] = useState(false);
+  const [splitCash, setSplitCash] = useState("");
+  const [splitCard, setSplitCard] = useState("");
   const submittingRef = useRef(false);
 
   useLayoutEffect(() => {
     if (open) {
       setMethod("cash"); setTendered(total.toFixed(2)); setMsisdn(""); setError(null); setState("form");
       setManualMode(null); setBusinessMsisdn(null); setPendingRef(null);
+      setSplit(false); setSplitCash(""); setSplitCard("");
       submittingRef.current = false;
       getMmConfig().then((cfg) => {
         if (cfg) setManualMode(cfg.manual_mode);
@@ -758,7 +772,30 @@ function CheckoutModal({
     return Array.from(new Set([total, ...notes].map((n) => Number(n.toFixed(2)))));
   }, [total]);
 
+  const splitCashValue = parseFloat(splitCash) || 0;
+  const splitCardValue = parseFloat(splitCard) || 0;
+  const splitPaid = Number((splitCashValue + splitCardValue).toFixed(2));
+  const splitRemaining = Math.max(0, Number((total - splitPaid).toFixed(2)));
+  const splitCovered = splitPaid + 0.005 >= total;
+
   const submit = async () => {
+    if (split) {
+      if (!splitCovered) { setError("Payments do not cover the total"); return; }
+      setError(null);
+      setState("saving");
+      try {
+        const payments: SalePayment[] = [];
+        if (splitCashValue > 0) payments.push({ method: "cash", amount: Number(splitCashValue.toFixed(2)) });
+        if (splitCardValue > 0) payments.push({ method: "card", amount: Number(splitCardValue.toFixed(2)) });
+        await onComplete("split", splitCashValue, undefined, undefined, payments);
+        setState("form");
+      } catch (err) {
+        setState("form");
+        setError(err instanceof Error ? err.message : "Could not complete the sale");
+      }
+      return;
+    }
+
     if (method === "mobile_money") {
       if (!msisdn.trim()) { setError("Enter the customer's phone number"); return; }
       setError(null);
@@ -808,15 +845,16 @@ function CheckoutModal({
   };
 
   const isBusy = state === "pushing" || state === "waiting" || state === "saving";
-  const cashDisabled = method === "cash" && (parseFloat(tendered) || 0) < total;
-  const mmDisabled = method === "mobile_money" && !msisdn.trim();
+  const cashDisabled = !split && method === "cash" && (parseFloat(tendered) || 0) < total;
+  const mmDisabled = !split && method === "mobile_money" && !msisdn.trim();
+  const splitDisabled = split && !splitCovered;
 
   useLayoutEffect(() => {
     if (!open || state !== "form") return;
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "F4") return;
-      if (isBusy || cashDisabled || mmDisabled) return;
+      if (isBusy || cashDisabled || mmDisabled || splitDisabled) return;
       event.preventDefault();
       if (submittingRef.current) return;
       submittingRef.current = true;
@@ -825,7 +863,7 @@ function CheckoutModal({
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, state, isBusy, cashDisabled, mmDisabled, submit]);
+  }, [open, state, isBusy, cashDisabled, mmDisabled, splitDisabled, submit]);
 
   return (
     <Modal open={open} onClose={() => !isBusy && onClose()} title="Complete sale" size="sm">
@@ -846,57 +884,82 @@ function CheckoutModal({
             <p className="text-2xl font-bold text-ink-900">{formatMoney(total)}</p>
           </div>
 
-          <div>
-            <span className="label">Payment method</span>
-            <div className="grid grid-cols-3 gap-2">
-              {(["cash", "card", "mobile_money"] as const).map((m) => (
-                <button key={m} onClick={() => setMethod(m)} className={`btn ${method === m ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>
-                  {m === "mobile_money" ? "Mobile" : m[0].toUpperCase() + m.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {method === "cash" && (
-            <div>
-              <span className="label">Amount tendered</span>
-              <input aria-label="Amount tendered" className="input" type="number" step="0.01" value={tendered} onChange={(e) => setTendered(e.target.value)} />
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {cashNotes.map((n) => (
-                  <button key={n} onClick={() => setTendered(n.toFixed(2))} className="chip border border-ink-200 bg-white text-ink-700 hover:bg-ink-50">{formatMoney(n)}</button>
-                ))}
-              </div>
-              <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>
-            </div>
-          )}
-
-          {method === "mobile_money" && (
-            <div className="space-y-3">
+          {!split && (
+            <>
               <div>
-                <span className="label">Network provider</span>
+                <span className="label">Payment method</span>
                 <div className="grid grid-cols-3 gap-2">
-                  {([["mtn", "MTN"], ["airtel", "Airtel"], ["zamtel", "Zamtel"]] as const).map(([p, label]) => (
-                    <button key={p} onClick={() => setProvider(p)} className={`btn ${provider === p ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>{label}</button>
+                  {(["cash", "card", "mobile_money"] as const).map((m) => (
+                    <button key={m} onClick={() => setMethod(m)} className={`btn ${method === m ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>
+                      {m === "mobile_money" ? "Mobile" : m[0].toUpperCase() + m.slice(1)}
+                    </button>
                   ))}
                 </div>
               </div>
+
+              {method === "cash" && (
+                <div>
+                  <span className="label">Amount tendered</span>
+                  <input aria-label="Amount tendered" className="input" type="number" step="0.01" value={tendered} onChange={(e) => setTendered(e.target.value)} />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {cashNotes.map((n) => (
+                      <button key={n} onClick={() => setTendered(n.toFixed(2))} className="chip border border-ink-200 bg-white text-ink-700 hover:bg-ink-50">{formatMoney(n)}</button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-sm text-ink-600">Change due: <span className="font-semibold text-brand-700">{formatMoney(change)}</span></p>
+                </div>
+              )}
+
+              {method === "mobile_money" && (
+                <div className="space-y-3">
+                  <div>
+                    <span className="label">Network provider</span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {([["mtn", "MTN"], ["airtel", "Airtel"], ["zamtel", "Zamtel"]] as const).map(([p, label]) => (
+                        <button key={p} onClick={() => setProvider(p)} className={`btn ${provider === p ? "bg-brand-600 text-white" : "bg-white border border-ink-200 text-ink-700"}`}>{label}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="label">Customer phone number</span>
+                    <input className="input" placeholder="e.g. 0971234567" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} inputMode="tel" />
+                    <p className="mt-1 text-xs text-ink-400">
+                      {manualMode
+                        ? "The customer will send money to your business number. You confirm when it arrives."
+                        : "A USSD prompt will be sent to this number for the customer to approve."}
+                    </p>
+                  </div>
+                  {error && <p className="text-sm text-rose-600">{error}</p>}
+                </div>
+              )}
+            </>
+          )}
+
+          {split && (
+            <div className="space-y-3">
               <div>
-                <span className="label">Customer phone number</span>
-                <input className="input" placeholder="e.g. 0971234567" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} inputMode="tel" />
-                <p className="mt-1 text-xs text-ink-400">
-                  {manualMode
-                    ? "The customer will send money to your business number. You confirm when it arrives."
-                    : "A USSD prompt will be sent to this number for the customer to approve."}
-                </p>
+                <span className="label">Cash amount</span>
+                <input aria-label="Cash amount" className="input" type="number" step="0.01" inputMode="decimal" value={splitCash} onChange={(e) => setSplitCash(e.target.value)} />
               </div>
-              {error && <p className="text-sm text-rose-600">{error}</p>}
+              <div>
+                <span className="label">Card amount</span>
+                <input aria-label="Card amount" className="input" type="number" step="0.01" inputMode="decimal" value={splitCard} onChange={(e) => setSplitCard(e.target.value)} />
+              </div>
+              <p className="text-sm text-ink-600">
+                Remaining: <span className={`font-semibold ${splitCovered ? "text-brand-700" : "text-rose-600"}`}>{formatMoney(splitRemaining)}</span>
+              </p>
             </div>
           )}
 
-          {method !== "mobile_money" && error && <p className="text-sm text-rose-600">{error}</p>}
+          <button type="button" onClick={() => setSplit((s) => !s)} className="btn-outline w-full text-xs">
+            {split ? "Single payment" : "Split payment"}
+          </button>
 
-          <button className="btn-primary w-full py-3 text-base" disabled={isBusy || cashDisabled || mmDisabled} onClick={submit}>
-            {state === "saving" ? <><Spinner size={18} /> Saving sale…</> : state === "pushing" ? <><Spinner size={18} /> Sending request…</> : method === "mobile_money" ? (manualMode ? "Request payment" : "Send USSD & charge") : "Confirm & fiscalise"}
+          {!split && method !== "mobile_money" && error && <p className="text-sm text-rose-600">{error}</p>}
+          {split && error && <p className="text-sm text-rose-600">{error}</p>}
+
+          <button className="btn-primary w-full py-3 text-base" disabled={isBusy || cashDisabled || mmDisabled || splitDisabled} onClick={submit}>
+            {state === "saving" ? <><Spinner size={18} /> Saving sale…</> : state === "pushing" ? <><Spinner size={18} /> Sending request…</> : !split && method === "mobile_money" ? (manualMode ? "Request payment" : "Send USSD & charge") : "Confirm & fiscalise"}
           </button>
         </div>
       )}

@@ -30,21 +30,21 @@
 
 **Files:** `src/lib/db.ts`, `src/lib/repo/heldCarts.ts`, `src/hooks/useHeldCarts.ts`, `src/views/RegisterView.tsx`, `e2e/hold-recall.spec.ts`
 
-- [ ] Failing test: add a product, hold the sale, cart empties, open Held sales, recall, quantity returns.
-- [ ] Add Dexie v11 `held_carts` table.
-- [ ] Repo + hook.
-- [ ] Register toolbar `Held sales` button, cart `Hold sale` button, recall modal.
-- [ ] Test green, `tsc`, commit.
+- [x] Failing test: add a product, hold the sale, cart empties, open Held sales, recall, quantity returns.
+- [x] Add Dexie v11 `held_carts` table.
+- [x] Repo + hook.
+- [x] Register toolbar `Held sales` button, cart `Hold sale` button, recall modal.
+- [x] Test green, `tsc`, commit.
 
 ### Task 2: Split tender
 
 **Files:** `src/lib/repo/invoices.ts`, `src/lib/types.ts` (if needed), `src/views/RegisterView.tsx`, `supabase/migrations/20261206120000_invoice_payments.sql`, `e2e/split-tender.spec.ts`
 
-- [ ] Failing test: sell a 10.00 product, split cash 4.00 + card 6.00, complete, receipt appears and the invoice is stored with both payments.
-- [ ] Add `payments` to the sale input, invoice and outbox payload.
-- [ ] Checkout modal: "Split payment" toggle, method/amount rows, remaining figure, disabled confirm until covered.
-- [ ] Server migration adds `payments jsonb not null default '[]'`.
-- [ ] Test green, `tsc`, apply migration, commit.
+- [x] Failing test: sell a 10.00 product, split cash 4.00 + card 6.00, complete, receipt appears and the invoice is stored with both payments.
+- [x] Add `payments` to the sale input, invoice and outbox payload.
+- [x] Checkout modal: "Split payment" toggle, method/amount rows, remaining figure, disabled confirm until covered.
+- [x] Server migration adds `payments jsonb not null default '[]'` and persists it during sync.
+- [x] Test green, `tsc`, apply migration, commit.
 
 ### Task 3: Verification
 

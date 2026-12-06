@@ -149,8 +149,17 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
           )}
           <div className="border-t border-dashed border-ink-300 my-1.5" />
           <div className="flex justify-between font-bold text-base"><span>TOTAL:</span><span>{formatMoney(data.total)}</span></div>
-          <div className="flex justify-between"><span>Payment:</span><span>{methodLabel(data.paymentMethod)}</span></div>
-          {data.paymentMethod === "cash" && data.tendered > 0 && (
+          {data.payments && data.payments.length > 0 ? (
+            <>
+              <div className="flex justify-between"><span>Payment:</span><span>Split payment</span></div>
+              {data.payments.map((p, i) => (
+                <div key={i} className="flex justify-between"><span>{methodLabel(p.method)}</span><span>{formatMoney(p.amount)}</span></div>
+              ))}
+            </>
+          ) : (
+            <div className="flex justify-between"><span>Payment:</span><span>{methodLabel(data.paymentMethod)}</span></div>
+          )}
+          {(!data.payments || data.payments.length === 0) && data.paymentMethod === "cash" && data.tendered > 0 && (
             <>
               <div className="flex justify-between"><span>Tendered:</span><span>{formatMoney(data.tendered)}</span></div>
               <div className="flex justify-between"><span>Change:</span><span>{formatMoney(data.change)}</span></div>

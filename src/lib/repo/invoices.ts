@@ -3,7 +3,7 @@ import { getDeviceId, nextReceiptNo } from "../device";
 import { noteLocalWrite } from "../sync/engine";
 import { makeOp, enqueueOps } from "../sync/queue";
 import { postSaleJournal, postJournal, ensureChartOfAccounts, listAccounts } from "../accounting";
-import type { InvoiceLine, VatCategory } from "../types";
+import type { InvoiceLine, SalePayment, SalePaymentMethod, VatCategory } from "../types";
 
 export interface SaleLine {
   productId: string;
@@ -15,7 +15,8 @@ export interface SaleLine {
   lineTotal: number;
 }
 
-export type PaymentMethod = "cash" | "card" | "mobile_money" | "credit";
+export type PaymentMethod = SalePaymentMethod;
+export type { SalePayment };
 
 export interface CreateSaleInput {
   storeId: string;
@@ -24,6 +25,8 @@ export interface CreateSaleInput {
   totals: { gross: number; taxable: number; tax: number };
   paymentMethod: PaymentMethod;
   tendered?: number;
+  /** Split tender. When present this is the authoritative payment breakdown. */
+  payments?: SalePayment[];
   zraEnabled: boolean;
   locationId?: string | null;
   customerId?: string | null;
@@ -54,6 +57,13 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
   const balanceDue = input.paymentMethod === "credit" ? Number((gross - deposit).toFixed(2)) : 0;
   const paymentStatus = balanceDue > 0 ? "credit" : "paid";
   const saleStatus = input.zraEnabled ? "pending" : "not_required";
+  const payments = input.payments && input.payments.length > 0
+    ? input.payments.map((payment) => ({
+        method: payment.method,
+        amount: Number(payment.amount.toFixed(2)),
+        ...(payment.reference ? { reference: payment.reference } : {}),
+      }))
+    : null;
 
   const invoiceLines: InvoiceLine[] = input.lines.map((l) => ({
     plu: l.plu,
@@ -87,6 +97,7 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
     location_id: input.locationId ?? null,
     payment_status: paymentStatus,
     balance_due: balanceDue,
+    payments,
     pos_customer_id: input.customerId ?? null,
     customer_name: input.customerName ?? null,
     receipt_note: input.note ?? null,
@@ -121,6 +132,7 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
       location_id: input.locationId ?? null,
       payment_status: paymentStatus,
       balance_due: balanceDue,
+      payments,
       pos_customer_id: input.customerId ?? null,
       receipt_note: input.note ?? null,
       created_at_client: now,
@@ -158,7 +170,31 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
   }
 
   const paidNow = input.paymentMethod === "credit" ? deposit : gross;
-  if (paidNow > 0) {
+  if (input.payments && input.payments.length > 0) {
+    // Split tender: one payment row per method so the server sees the breakdown.
+    for (const payment of input.payments) {
+      const amount = Number(payment.amount.toFixed(2));
+      if (amount <= 0) continue;
+      ops.push(
+        makeOp({
+          storeId,
+          deviceId,
+          entity: "payment",
+          entityId: newId(),
+          op: "insert",
+          payload: {
+            invoice_id: invoiceId,
+            invoice_localid: localid,
+            amount,
+            method: payment.method,
+            adjust_balance: false,
+            created_at_client: now,
+          },
+          dependsOn: [invoiceOp.op_id],
+        }),
+      );
+    }
+  } else if (paidNow > 0) {
     ops.push(
       makeOp({
         storeId,

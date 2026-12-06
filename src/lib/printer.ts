@@ -1,4 +1,4 @@
-import type { PrinterSettings, CompanySettings } from "./types";
+import type { PrinterSettings, CompanySettings, SalePayment } from "./types";
 import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
 import { getActiveStoreId } from "./activeStore";
@@ -33,6 +33,8 @@ export interface ReceiptPrintData {
   tax: number;
   total: number;
   paymentMethod: string;
+  /** Tender breakdown for a split payment. */
+  payments?: SalePayment[] | null;
   tendered: number;
   change: number;
   tpin: string;
