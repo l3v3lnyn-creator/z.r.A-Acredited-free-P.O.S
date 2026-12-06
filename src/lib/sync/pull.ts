@@ -78,6 +78,23 @@ async function hasPendingStock(productId: string): Promise<boolean> {
   );
 }
 
+/**
+ * A payment, refund or note queued on this till is newer than the server copy.
+ * Pulling over it would put the old balance back and confuse the cashier, so
+ * the invoice stays local-first until those ops drain.
+ */
+async function hasPendingInvoiceWrite(invoiceId: string, localid?: string | null): Promise<boolean> {
+  if (await hasPendingWrite("invoice", invoiceId)) return true;
+  const ops = await db.outbox.where("entity").equals("payment").toArray();
+  return ops.some(
+    (op) =>
+      op.status !== "done" &&
+      op.status !== "conflict" &&
+      (String(op.payload?.invoice_id ?? "") === invoiceId ||
+        (!!localid && String(op.payload?.invoice_localid ?? "") === localid)),
+  );
+}
+
 async function upsertInvoices(rows: Row[]): Promise<number> {
   let n = 0;
   for (const row of rows) {
@@ -87,7 +104,10 @@ async function upsertInvoices(rows: Row[]): Promise<number> {
       n += 1;
       continue;
     }
+    // Local payments and edits win until the outbox drains.
+    if (await hasPendingInvoiceWrite(row.id, row.localid ? String(row.localid) : null)) continue;
     const existing = await db.invoices.get(row.id);
+    if (existing?.updated_at && String(existing.updated_at) > String(row.updated_at ?? "")) continue;
     const merged: LocalInvoice = {
       ...(existing ?? {}),
       ...(row as unknown as LocalInvoice),

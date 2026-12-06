@@ -18,6 +18,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useRolePermissions } from "../hooks/useRolePermissions";
 import { hasPrivilege } from "../lib/permissions";
 import type { LocalInvoice } from "../lib/db";
+import { db } from "../lib/db";
 import type { VatCategory } from "../lib/types";
 import type { Toasts } from "../hooks/useToasts";
 
@@ -81,13 +82,15 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
     if (!storeId) { toasts.error("No active store"); return; }
     setClearing(true);
     try {
+      const fresh = await db.invoices.get(sale.id);
       await markInvoicePaid(storeId, {
         id: sale.id,
         localid: sale.localid,
-        balance_due: Number(sale.balance_due ?? sale.tot_amt ?? 0),
-        tot_amt: Number(sale.tot_amt ?? 0),
+        balance_due: Number(fresh?.balance_due ?? sale.balance_due ?? sale.tot_amt ?? 0),
+        tot_amt: Number(fresh?.tot_amt ?? sale.tot_amt ?? 0),
       }, method, amount);
-      const remaining = Math.max(0, Number(sale.balance_due ?? sale.tot_amt ?? 0) - amount);
+      const updated = await db.invoices.get(sale.id);
+      const remaining = Number(updated?.balance_due ?? 0);
       toasts.success(remaining > 0.005
         ? `Payment recorded — ${formatMoney(remaining)} still due`
         : "Sale settled in full");
