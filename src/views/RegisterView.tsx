@@ -16,6 +16,7 @@ import { useCustomers } from "../hooks/useCustomers";
 import { useSync } from "../hooks/useSync";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useQuickKeys } from "../hooks/useQuickKeys";
+import { useRegisterShortcuts } from "../hooks/useRegisterShortcuts";
 import { Modal } from "../components/Modal";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { Spinner } from "../components/Spinner";
@@ -40,6 +41,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   const [dept, setDept] = useState("all");
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
@@ -71,6 +73,13 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
   const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
   const clearCart = () => setCart([]);
   const quickKeys = useQuickKeys(getActiveStoreId(), products);
+
+  useRegisterShortcuts({
+    enabled: !checkoutOpen && !receipt && !scanOpen && !helpOpen,
+    onPay: () => { if (cart.length > 0) setCheckoutOpen(true); },
+    onRemoveFirst: () => setCart((c) => c.slice(1)),
+    onHelp: () => setHelpOpen(true),
+  });
 
   // A USB/Bluetooth scanner types the code anywhere on the page. Match it
   // against the PLU or barcode and add the product, just like the search box.
@@ -447,6 +456,15 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
               <circle cx="12" cy="13" r="3.5" />
             </svg>
           </button>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            className="btn-outline flex-shrink-0 px-3 font-display text-sm font-bold"
+          >
+            ?
+          </button>
         </div>
         {!zraSettingsLoading && !zraSettings.enabled && (
           <div className="mx-3 mt-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-600">
@@ -570,6 +588,22 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
 
       <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} total={totals.gross} onComplete={completeSale} />
       <BarcodeScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onDetect={scanProduct} />
+      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="Keyboard shortcuts" size="sm">
+        <ul className="space-y-2 text-sm">
+          {[
+            ["F2", "Open payment"],
+            ["F8", "Remove the first cart line"],
+            ["F4", "Complete a cash sale from the payment screen"],
+            ["?", "Show this sheet"],
+            ["Esc", "Close the current dialog"],
+          ].map(([key, description]) => (
+            <li key={key} className="flex items-center justify-between gap-4 rounded-xl border border-ink-200/70 bg-white px-3 py-2">
+              <span className="text-ink-700">{description}</span>
+              <kbd className="rounded-md border border-ink-200 bg-ink-50 px-2 py-0.5 font-mono text-xs font-semibold text-ink-800">{key}</kbd>
+            </li>
+          ))}
+        </ul>
+      </Modal>
       {receipt && <ReceiptModal data={receipt} onClose={() => setReceipt(null)} />}
     </div>
   );

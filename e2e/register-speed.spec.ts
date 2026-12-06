@@ -38,4 +38,24 @@ test.describe("register speed", () => {
     await first.click();
     await expect(page.getByLabel(`Quantity for ${name}`, { exact: true })).toHaveValue("1");
   });
+
+  test("shortcuts open payment, remove a line and show help", async ({ page }) => {
+    await signIn(page);
+
+    await page.locator("main button.card").first().click();
+    await page.locator("main button.card").nth(1).click();
+    await expect(page.locator("main aside li")).toHaveCount(2);
+
+    await page.keyboard.press("F8");
+    await expect(page.locator("main aside li")).toHaveCount(1);
+
+    await page.keyboard.press("F2");
+    await expect(page.getByRole("heading", { name: "Complete sale" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Complete sale" })).toBeHidden();
+
+    await page.keyboard.press("Shift+/");
+    await expect(page.getByRole("heading", { name: "Keyboard shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
 });
