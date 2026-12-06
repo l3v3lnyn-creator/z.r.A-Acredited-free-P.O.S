@@ -491,7 +491,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
             onClick={() => setScanOpen(true)}
             aria-label="Scan with camera"
             title="Scan with camera"
-            className="btn-outline flex-shrink-0 px-2.5"
+            className="btn-outline w-10 flex-shrink-0 px-0"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
@@ -503,7 +503,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
             onClick={() => setHelpOpen(true)}
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
-            className="btn-outline flex-shrink-0 px-3 font-display text-sm font-bold"
+            className="btn-outline w-10 flex-shrink-0 px-0 font-display text-sm font-bold"
           >
             ?
           </button>
@@ -518,7 +518,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           </button>
           {!zraSettingsLoading && !zraSettings.enabled && (
             <p
-              className="flex h-8 flex-shrink-0 items-center gap-1.5 self-center whitespace-nowrap rounded-lg border border-ink-200 bg-ink-50 px-2.5 text-[10px] font-medium text-ink-500"
+              className="flex h-10 flex-shrink-0 items-center gap-1.5 self-center whitespace-nowrap rounded-xl border border-ink-200 bg-ink-50 px-3 text-[11px] font-medium text-ink-500"
               title="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
               aria-label="ZRA compliance is off. Receipts are recorded locally and are not submitted to ZRA."
             >
