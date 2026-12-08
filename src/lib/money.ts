@@ -46,3 +46,55 @@ export function lineTaxable(sellingIncl: number, qty: number, vat: VatCategory):
   return lineNet(sellingIncl, qty) / (1 + rate);
 }
 export function genLocalId(): string { return crypto.randomUUID(); }
+
+/**
+ * Round to 2 decimal places (ZMW precision).
+ * Uses decimal scaling with epsilon to handle floating-point edge cases like 1.005.
+ */
+export function round2(n: number): number {
+  const v = Number(n) || 0;
+  return Math.round((v + Number.EPSILON) * 100) / 100;
+}
+
+/** Add two monetary amounts with correct rounding. */
+export function addZmw(a: number, b: number): number {
+  return round2(a + b);
+}
+
+/** Multiply two monetary amounts with correct rounding. */
+export function mulZmw(a: number, b: number): number {
+  return round2(a * b);
+}
+
+/** Divide two monetary amounts with correct rounding. */
+export function divZmw(a: number, b: number): number {
+  if (b === 0) return 0;
+  return round2(a / b);
+}
+
+/**
+ * Allocate a total amount proportionally across weights.
+ * Returns an array that sums exactly to the total (no lost cents).
+ */
+export function allocZmw(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (sum === 0) return weights.map(() => 0);
+
+  // First pass: floor each share
+  const shares = weights.map((w) => round2((total * w) / sum));
+  const allocated = shares.reduce((a, b) => a + b, 0);
+  const diff = round2(total - allocated);
+
+  // Distribute remaining cents to the largest shares
+  if (diff !== 0) {
+    const order = weights
+      .map((w, i) => ({ i, w }))
+      .sort((a, b) => b.w - a.w);
+    for (let k = 0; k < Math.abs(diff); k++) {
+      const idx = order[k % order.length].i;
+      shares[idx] = round2(shares[idx] + (diff > 0 ? 0.01 : -0.01));
+    }
+  }
+  return shares;
+}
+

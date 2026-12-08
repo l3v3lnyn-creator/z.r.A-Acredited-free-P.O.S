@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Modal } from "./Modal";
-import { formatMoney, formatDate } from "../lib/money";
-import { getConnectionLabel, printReceipt, type ReceiptPrintData } from "../lib/printer";
+import { formatMoney, formatDate, round2 } from "../lib/money";
+import { getConnectionLabel, printReceipt, printCreditSlip, type ReceiptPrintData } from "../lib/printer";
 import { usePrinterSettings } from "../hooks/usePrinterSettings";
 import { Spinner } from "./Spinner";
 
@@ -20,7 +20,9 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrSettled, setQrSettled] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [slipPrinting, setSlipPrinting] = useState(false);
   const [printResult, setPrintResult] = useState<{ kind: "success" | "error"; message: string; detail?: string } | null>(null);
+  const [slipResult, setSlipResult] = useState<{ kind: "success" | "error"; message: string; detail?: string } | null>(null);
   const [showSystemFallback, setShowSystemFallback] = useState(false);
   const autoPrintStarted = useRef(false);
 
@@ -88,6 +90,45 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
     }
   };
 
+  const handlePrintCreditSlip = async () => {
+    const balanceDue = Number(data.balanceDue ?? 0);
+    if (slipPrinting || balanceDue <= 0) return;
+    setSlipPrinting(true);
+    setSlipResult(null);
+    try {
+      const result = await printCreditSlip(
+        {
+          slipNo: String(data.rcptNo ?? data.localReceiptNo ?? data.invoiceId.slice(0, 8)),
+          date: data.createdAt,
+          brandName: data.brandName,
+          companyAddress: data.companyAddress,
+          cashierName: data.cashierName,
+          customerName: data.customerName?.trim() || "Customer",
+          items: data.lines.map((l) => ({
+            description: l.description,
+            qty: l.qty,
+            unitPrice: l.unitPrice,
+            lineTotal: l.lineTotal,
+          })),
+          total: data.total,
+          paid: round2(data.total - balanceDue),
+          balanceDue,
+          footerText: "Please settle the balance at your earliest convenience.",
+        },
+        printer,
+      );
+      setSlipResult({ kind: result.ok ? "success" : "error", message: result.message, detail: result.detail });
+    } catch (err) {
+      setSlipResult({
+        kind: "error",
+        message: "The credit slip could not be printed.",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSlipPrinting(false);
+    }
+  };
+
   // Auto print once the saved printer settings and fiscal QR are ready. A
   // configured Bluetooth printer that has not been granted permission yet will
   // still need a manual print tap so the browser can show its device picker.
@@ -105,6 +146,7 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
     : printer?.connection_type && printer.connection_type !== "none"
       ? getConnectionLabel(printer.connection_type)
       : null;
+  const balanceDue = Number(data.balanceDue ?? 0);
 
   return (
     <Modal open onClose={onClose} title="Sale completed" size="sm">
@@ -165,6 +207,9 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
               <div className="flex justify-between"><span>Change:</span><span>{formatMoney(data.change)}</span></div>
             </>
           )}
+          {balanceDue > 0 && (
+            <div className="flex justify-between font-bold"><span>Balance due:</span><span>{formatMoney(balanceDue)}</span></div>
+          )}
           <div className="border-t border-dashed border-ink-300 my-1.5" />
           {qrDataUrl && data.zraEnabled !== false && (
             <div className="flex justify-center my-2">
@@ -207,8 +252,22 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
           </div>
         )}
 
+        {slipResult && (
+          <div className={`rounded-lg border p-3 text-xs ${slipResult.kind === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+            <p className="font-semibold">{slipResult.kind === "success" ? "Credit slip sent" : "Could not print the credit slip"}</p>
+            <p className="mt-0.5">{slipResult.message}</p>
+            {slipResult.detail && <p className="mt-1 opacity-80">{slipResult.detail}</p>}
+          </div>
+        )}
+
         <div className="flex flex-wrap justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose} disabled={printing}>Skip</button>
+          <button className="btn-ghost" onClick={onClose} disabled={printing || slipPrinting}>Skip</button>
+          {balanceDue > 0 && (
+            <button className="btn-outline" onClick={() => void handlePrintCreditSlip()} disabled={slipPrinting || printerLoading}>
+              {slipPrinting ? <Spinner size={16} /> : null}
+              {slipPrinting ? "Printing…" : "Print credit slip"}
+            </button>
+          )}
           {showSystemFallback && (
             <button className="btn-outline" onClick={() => void handlePrint(true)} disabled={printing}>
               Use system print

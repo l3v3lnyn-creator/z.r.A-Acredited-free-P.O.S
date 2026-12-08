@@ -34,6 +34,12 @@ export function shiftCashTotals(input: ShiftCashInput): ShiftCashTotals {
   return { expectedCash, variance, overShort };
 }
 
+/** Human label for a drawer variance: OVER, SHORT or BALANCED. */
+export function varianceLabel(variance: number): "OVER" | "SHORT" | "BALANCED" {
+  if (Math.abs(variance) < 0.005) return "BALANCED";
+  return variance > 0 ? "OVER" : "SHORT";
+}
+
 /**
  * The cash part of one invoice.
  *

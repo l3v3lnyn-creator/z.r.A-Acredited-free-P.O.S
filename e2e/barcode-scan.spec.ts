@@ -96,6 +96,11 @@ test.describe("barcode checkout", () => {
     await page.locator('button[aria-label="Register"]').click();
     await expect(page.getByRole("button", { name: /^Charge / })).toBeVisible();
 
+    // Ensure the register product list has loaded before typing the barcode
+    await page.getByPlaceholder("Search name, PLU or barcode…").fill(plu);
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByPlaceholder("Search name, PLU or barcode…").fill("");
+
     // Blur the search input: a real scanner sends its keys to whatever has
     // focus, and this is the case the old register missed.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

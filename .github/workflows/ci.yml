@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # The web build does not need the Electron binary.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --legacy-peer-deps
+
+      - name: Type-check
+        run: npx tsc -b --force
+
+      - name: Unit tests
+        run: npx vitest run --reporter=verbose
+
+      - name: Build
+        run: npm run build
+
+  # E2E tests require a running app, Supabase, and browser - run separately
+  # in a dedicated environment (or as a manual step). Documented here for clarity.
+  # e2e:
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: actions/setup-node@v4
+  #       with: { node-version: 22, cache: npm }
+  #     - run: npm ci --legacy-peer-deps
+  #     - run: npx playwright install --with-deps chromium
+  #     - run: npm run build
+  #     - name: Start app and run E2E
+  #       env:
+  #         E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+  #         E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+  #       run: npx playwright test --reporter=list

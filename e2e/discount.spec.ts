@@ -126,3 +126,84 @@ test.describe("discounts and price overrides", () => {
       .toEqual({ price: 7.5, total: 7.5, discount: 25 });
   });
 });
+
+test.describe("sale discount", () => {
+  const plu = `E2E-SD-${Date.now()}`;
+  const name = `E2E Sale Discount Product ${plu.slice(-5)}`;
+
+  test.afterAll(async () => {
+    await managementQuery(`
+      delete from public.sale_payments where invoice_localid in (
+        select localid from public.zra_invoices where lines @> '[{"description":"${name}"}]'::jsonb
+      );
+      delete from public.zra_invoices where lines @> '[{"description":"${name}"}]'::jsonb;
+      delete from public.stock_movements where product_id in (
+        select id from public.zra_products where plu = '${plu}'
+      );
+      delete from public.stock_levels where product_id in (
+        select id from public.zra_products where plu = '${plu}'
+      );
+      delete from public.zra_products where plu = '${plu}';
+    `);
+  });
+
+  test("takes a percentage off the whole sale, on top of line discounts", async ({ page }) => {
+    await signIn(page, "Products");
+    await expect(page.locator("table")).toBeVisible({ timeout: 45_000 });
+
+    await page.getByRole("button", { name: "+ New", exact: true }).click();
+    await page.getByLabel("Product name").fill(name);
+    await page.getByLabel("Product PLU").fill(plu);
+    await page.getByLabel("Product price").fill("100.00");
+    await page.getByLabel("Product stock").fill("5");
+    await page.getByRole("button", { name: "Create product", exact: true }).click();
+    await expect(page.locator(".toast-stack").getByText(/product created/i).first()).toBeVisible({ timeout: 20_000 });
+
+    await page.locator('button[aria-label="Register"]').click();
+    await expect(page.locator("main button.card").first()).toBeVisible({ timeout: 45_000 });
+    await page.getByPlaceholder("Search name, PLU or barcode…").fill(plu);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("main aside li")).toHaveCount(1);
+
+    const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Sale discount" }) });
+
+    // 10% off the whole sale: ZMW 100.00 becomes ZMW 90.00.
+    await page.getByRole("button", { name: "Add sale discount", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Discount %").fill("10");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Charge ZMW 90.00" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sale discount 10%", exact: true })).toBeVisible();
+
+    // Removing it restores the list price, and it can be applied again.
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Charge ZMW 100.00" })).toBeVisible();
+    await page.getByRole("button", { name: "Add sale discount", exact: true }).click();
+    await dialog.getByLabel("Discount %").fill("10");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+
+    await page.keyboard.press("F2");
+    await expect(page.getByRole("heading", { name: "Complete sale" })).toBeVisible();
+    await page.keyboard.press("F4");
+    const sold = page.getByRole("dialog").filter({ hasText: "Sale completed" });
+    await expect(sold).toBeVisible({ timeout: 30_000 });
+    await expect(sold).toContainText("ZMW 90.00");
+    await page.keyboard.press("Escape");
+
+    // The invoice stores the discounted unit price and the combined discount.
+    await expect
+      .poll(
+        async () => {
+          const rows = (await managementQuery(
+            `select lines from public.zra_invoices
+             where lines @> '[{"description":"${name}"}]'::jsonb and coalesce(refund, false) = false
+             order by created_at desc limit 1;`,
+          )) as Array<{ lines: Array<{ unitPrice?: number; lineTotal?: number; discountPercent?: number }> }> | null;
+          const line = rows?.[0]?.lines?.[0];
+          return line ? { price: Number(line.unitPrice), total: Number(line.lineTotal), discount: Number(line.discountPercent) } : null;
+        },
+        { timeout: 60_000, intervals: [1_000, 2_000, 3_000] },
+      )
+      .toEqual({ price: 90, total: 90, discount: 10 });
+  });
+});

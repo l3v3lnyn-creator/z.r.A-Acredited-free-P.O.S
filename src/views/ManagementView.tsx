@@ -13,6 +13,7 @@ import { localInvoices, localProducts, localCashTransactions } from "../lib/repo
 import { queueCashTransaction } from "../lib/repo/cash";
 import { shiftCashTotals, invoiceCash } from "../lib/shift";
 import { closeShift } from "../lib/repo/shifts";
+import { loadPrinterSettings, printZReport } from "../lib/printer";
 import { useShiftClosures } from "../hooks/useShiftClosures";
 import { getActiveStoreId } from "../lib/activeStore";
 import type { Toasts } from "../hooks/useToasts";
@@ -803,7 +804,7 @@ function SummaryRow({ label, value, bold }: { label: string; value: string; bold
 /* ---------- Shift Report ---------- */
 
 function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: CashTransaction[]; toasts: Toasts }) {
-  const { locationId } = useActiveLocation();
+  const { locationId, activeLocation } = useActiveLocation();
   const storeId = getActiveStoreId();
   const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
   const [cashier, setCashier] = useState("all");
@@ -811,6 +812,7 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
   const [countedCash, setCountedCash] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [printingZ, setPrintingZ] = useState(false);
   const { closures, reload } = useShiftClosures(
     storeId,
     locationId && locationId !== "all" ? locationId : null,
@@ -897,6 +899,43 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
     time: formatDate(s.created_at), cashier: s.user_name, items: s.tot_item_cnt ?? s.lines.length,
     total: s.tot_amt ?? 0, tax: s.tot_tax_amt ?? 0, status: s.sale_status, refund: s.refund,
   }));
+
+  const handlePrintZ = async () => {
+    setPrintingZ(true);
+    try {
+      const printer = await loadPrinterSettings();
+      const result = await printZReport(
+        {
+          shiftDate,
+          locationName: activeLocation?.name ?? null,
+          cashierName: cashier === "all" ? "All cashiers" : cashier,
+          openedAt,
+          closedAt: new Date().toISOString(),
+          openingFloat: Number(openingFloat) || 0,
+          transactionCount: shiftSales.length,
+          itemCount,
+          grossSales: totalSales,
+          refunds: totalRefunds,
+          tax: totalTax,
+          cashSales,
+          payIn,
+          payOut,
+          expenses,
+          expectedCash: totals.expectedCash,
+          countedCash: Number(countedCash) || 0,
+          variance: totals.variance,
+        },
+        printer,
+      );
+      if (result.ok) toasts.success("Z-report sent to printer");
+      else toasts.error(result.message ?? "Could not print the Z-report");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not print the Z-report");
+    } finally {
+      setPrintingZ(false);
+    }
+  };
+
   const handleExport = () => {
     downloadCSV(`shift-report-${shiftDate}.csv`, toCSV(reportRows));
     toasts.success("Shift report exported");
@@ -918,6 +957,9 @@ function ShiftReport({ sales, cashTx, toasts }: { sales: ZraInvoice[]; cashTx: C
           </select>
           <button className="btn-outline text-xs" onClick={handleExport}>Export CSV</button>
           <button className="btn-outline text-xs" onClick={handleExportExcel}>Export Excel</button>
+          <button className="btn-primary text-xs" onClick={() => void handlePrintZ()} disabled={printingZ}>
+            {printingZ ? <Spinner size={14} /> : null} Print Z-report
+          </button>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

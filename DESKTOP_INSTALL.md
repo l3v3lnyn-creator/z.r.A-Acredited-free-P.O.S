@@ -67,6 +67,12 @@ That creates `release\win-unpacked\Lusaka POS.exe`.
 - **Bluetooth (BLE) printers:** when the app asks for a device, a native picker
   lists nearby Bluetooth devices. Pair the printer once; the app remembers it.
 - **USB / network printers:** receipts open the normal Windows print dialog.
+- **Z-report:** at the end of a shift, open **Management → Shift Report** and
+  click **Print Z-report** to print the end-of-shift slip (sales, VAT, cash
+  reconciliation and variance) on the selected printer.
+- **Credit slip:** for a sale on a customer's account, the receipt screen shows
+  **Balance due** and a **Print credit slip** button. The same button is in
+  **Sales → the sale** while a balance remains.
 - Receipt layout and printer selection are configured inside the POS under
   **Settings → Printer**, as before.
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { db } from "../lib/db";
 import type { InvoiceLine, SalePayment, ZraInvoice, ZraProduct } from "../lib/types";
-import { formatMoney, lineNet, lineTax, lineTaxable, genLocalId, vatLabel } from "../lib/money";
+import { formatMoney, lineNet, genLocalId, vatLabel } from "../lib/money";
 import { fiscaliseInvoice, mapFiscalResponse, getSaleDetails, buildZraReceiptUrl } from "../lib/zra";
 import { requestPayment, pollPaymentStatus, confirmPayment, cancelPayment, getMmConfig, type MmProvider } from "../lib/mobileMoney";
 import { getActiveStoreId } from "../lib/activeStore";
@@ -28,16 +28,8 @@ import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
 import { handleImageError } from "../lib/images";
 import { ReceiptModal, type ReceiptData, type TaxSummaryEntry } from "../components/ReceiptModal";
+import { cartUnitPrice, cartDiscountPercent, computeTotals, type CartLine } from "../lib/cart";
 import type { Toasts } from "../hooks/useToasts";
-
-interface CartLine {
-  product: ZraProduct;
-  qty: number;
-  /** Manual unit price, before any percentage discount. */
-  price?: number;
-  /** Percentage taken off the price above (or the list price). */
-  discountPercent?: number;
-}
 
 export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierName: string }) {
   const { locationId } = useActiveLocation();
@@ -51,6 +43,13 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     } catch { return []; }
   });
   const [dept, setDept] = useState("all");
+  const [saleDiscount, setSaleDiscount] = useState<number>(() => {
+    try {
+      const saved = Number(sessionStorage.getItem("pos-sale-discount"));
+      return Number.isFinite(saved) ? Math.min(100, Math.max(0, saved)) : 0;
+    } catch { return 0; }
+  });
+  const [discountOpen, setDiscountOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -71,6 +70,10 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     try { sessionStorage.setItem("pos-cart", JSON.stringify(cart)); } catch { /* ignore */ }
   }, [cart]);
 
+  useEffect(() => {
+    try { sessionStorage.setItem("pos-sale-discount", String(saleDiscount)); } catch { /* ignore */ }
+  }, [saleDiscount]);
+
   const departments = useMemo(() => {
     const s = new Set<string>();
     products.forEach((p) => p.department && s.add(p.department));
@@ -86,7 +89,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     });
   }, [products, query, dept]);
 
-  const totals = useMemo(() => computeTotals(cart), [cart]);
+  const totals = useMemo(() => computeTotals(cart, saleDiscount), [cart, saleDiscount]);
   const editingLine = editingLineId ? cart.find((l) => l.product.id === editingLineId) ?? null : null;
 
   const addToCart = (p: ZraProduct) => setCart((c) => {
@@ -95,7 +98,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     return [...c, { product: p, qty: 1 }];
   });
   const setQty = (id: string, qty: number) => setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l));
-  const clearCart = () => setCart([]);
+  const clearCart = () => { setCart([]); setSaleDiscount(0); };
   const holdCurrentSale = async () => {
     if (cart.length === 0) return;
     if (!storeId) { toasts.error("No active store"); return; }
@@ -161,12 +164,12 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
     if (!storeId) { toasts.error("No active store. Sign in again."); return; }
 
     const lines: InvoiceLine[] = cart.map((l) => {
-      const unitPrice = cartUnitPrice(l);
+      const unitPrice = cartUnitPrice(l, saleDiscount);
       return {
         plu: l.product.plu, qty: l.qty, description: l.product.name,
         unitPrice,
         lineTotal: Number(lineNet(unitPrice, l.qty).toFixed(2)),
-        discountPercent: cartDiscountPercent(l),
+        discountPercent: cartDiscountPercent(l, saleDiscount),
         recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
         newQty: Math.max(0, l.product.stock_quantity - l.qty),
         productId: l.product.id,
@@ -273,8 +276,8 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         lines: cart.map((l) => ({
           description: l.product.name,
           qty: l.qty,
-          unitPrice: cartUnitPrice(l),
-          lineTotal: Number(lineNet(cartUnitPrice(l), l.qty).toFixed(2)),
+          unitPrice: cartUnitPrice(l, saleDiscount),
+          lineTotal: Number(lineNet(cartUnitPrice(l, saleDiscount), l.qty).toFixed(2)),
           vat: l.product.vat_cat,
         })),
         subtotal: Number(totals.gross.toFixed(2)),
@@ -317,10 +320,10 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
         plu: l.product.plu,
         name: l.product.name,
         qty: l.qty,
-        unitPrice: cartUnitPrice(l),
+        unitPrice: cartUnitPrice(l, saleDiscount),
         vatCat: l.product.vat_cat,
-        lineTotal: lineNet(cartUnitPrice(l), l.qty),
-        discountPercent: cartDiscountPercent(l),
+        lineTotal: lineNet(cartUnitPrice(l, saleDiscount), l.qty),
+        discountPercent: cartDiscountPercent(l, saleDiscount),
         recommendedRetail: Number(l.product.selling_incl.toFixed(2)),
       })),
       totals,
@@ -422,8 +425,8 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
       lines: cart.map((l) => ({
         description: l.product.name,
         qty: l.qty,
-        unitPrice: cartUnitPrice(l),
-        lineTotal: Number(lineNet(cartUnitPrice(l), l.qty).toFixed(2)),
+        unitPrice: cartUnitPrice(l, saleDiscount),
+        lineTotal: Number(lineNet(cartUnitPrice(l, saleDiscount), l.qty).toFixed(2)),
         vat: l.product.vat_cat,
       })),
       subtotal: Number(totals.gross.toFixed(2)),
@@ -625,8 +628,8 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
                       )}
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-none text-ink-400">
-                      <span className="flex-shrink-0 tabular-nums">{formatMoney(cartUnitPrice(l))}</span>
-                      {cartUnitPrice(l) !== Number(l.product.selling_incl.toFixed(2)) && (
+                      <span className="flex-shrink-0 tabular-nums">{formatMoney(cartUnitPrice(l, saleDiscount))}</span>
+                      {cartUnitPrice(l, saleDiscount) !== Number(l.product.selling_incl.toFixed(2)) && (
                         <span className="flex-shrink-0 tabular-nums line-through">{formatMoney(l.product.selling_incl)}</span>
                       )}
                       <span className="h-0.5 w-0.5 flex-shrink-0 rounded-full bg-ink-300" />
@@ -649,7 +652,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
                     />
                     <button onClick={() => setQty(l.product.id, l.qty + 1)} className="px-2 py-1 text-ink-500 hover:bg-ink-100 rounded-r-lg" aria-label={`Increase ${l.product.name}`}>+</button>
                   </div>
-                  <div className="w-16 text-right text-sm font-semibold text-ink-900 sm:w-20">{formatMoney(lineNet(cartUnitPrice(l), l.qty))}</div>
+                  <div className="w-16 text-right text-sm font-semibold text-ink-900 sm:w-20">{formatMoney(lineNet(cartUnitPrice(l, saleDiscount), l.qty))}</div>
                 </li>
               ))}
             </ul>
@@ -659,6 +662,22 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-500">Subtotal (incl. VAT)</span><span className="text-xs font-medium text-ink-700">{formatMoney(totals.listGross)}</span></div>
           {totals.savings > 0 && (
             <div className="flex items-center justify-between py-0.5"><span className="text-xs text-emerald-600">Discount</span><span className="text-xs font-medium text-emerald-700">− {formatMoney(totals.savings)}</span></div>
+          )}
+          {canDiscount && cart.length > 0 && (
+            <div className="flex items-center justify-between py-0.5">
+              <button
+                type="button"
+                onClick={() => setDiscountOpen(true)}
+                className="text-xs font-medium text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-800"
+              >
+                {saleDiscount > 0 ? `Sale discount ${saleDiscount}%` : "Add sale discount"}
+              </button>
+              {saleDiscount > 0 && (
+                <button type="button" onClick={() => setSaleDiscount(0)} className="text-[11px] text-ink-400 hover:text-rose-600">
+                  Remove
+                </button>
+              )}
+            </div>
           )}
           <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">Taxable</span><span className="text-xs text-ink-500">{formatMoney(totals.taxable)}</span></div>
           <div className="flex items-center justify-between py-0.5"><span className="text-xs text-ink-400">VAT</span><span className="text-xs text-ink-500">{formatMoney(totals.tax)}</span></div>
@@ -687,6 +706,7 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           line={editingLine}
           canPrice={canPrice}
           canDiscount={canDiscount}
+          saleDiscount={saleDiscount}
           onClose={() => setEditingLineId(null)}
           onSave={(next) => {
             const id = editingLine.product.id;
@@ -734,34 +754,77 @@ export function RegisterView({ toasts, cashierName }: { toasts: Toasts; cashierN
           </ul>
         )}
       </Modal>
+      {discountOpen && (
+        <SaleDiscountDialog
+          initial={saleDiscount}
+          onClose={() => setDiscountOpen(false)}
+          onApply={(value) => { setSaleDiscount(value); setDiscountOpen(false); }}
+        />
+      )}
       {receipt && <ReceiptModal data={receipt} onClose={() => setReceipt(null)} />}
     </div>
   );
 }
 
-function cartUnitPrice(line: CartLine): number {
-  const base = line.price ?? line.product.selling_incl;
-  const discount = Math.min(100, Math.max(0, line.discountPercent ?? 0));
-  return Number((base * (1 - discount / 100)).toFixed(2));
-}
+function SaleDiscountDialog({
+  initial, onClose, onApply,
+}: {
+  initial: number;
+  onClose: () => void;
+  onApply: (value: number) => void;
+}) {
+  const [value, setValue] = useState(initial > 0 ? String(initial) : "");
+  const [error, setError] = useState<string | null>(null);
 
-/** Total reduction from the product's list price, for reporting and ZRA. */
-function cartDiscountPercent(line: CartLine): number {
-  const original = Number(line.product.selling_incl);
-  if (!(original > 0)) return 0;
-  return Number(Math.max(0, (1 - cartUnitPrice(line) / original) * 100).toFixed(2));
-}
+  const submit = () => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      setError("Enter a discount between 0 and 100%.");
+      return;
+    }
+    onApply(Number(parsed.toFixed(2)));
+  };
 
-function computeTotals(cart: CartLine[]) {
-  let gross = 0, taxable = 0, tax = 0, listGross = 0;
-  for (const l of cart) {
-    const unit = cartUnitPrice(l);
-    listGross += lineNet(l.product.selling_incl, l.qty);
-    gross += lineNet(unit, l.qty);
-    taxable += lineTaxable(unit, l.qty, l.product.vat_cat);
-    tax += lineTax(unit, l.qty, l.product.vat_cat);
-  }
-  return { gross, taxable, tax, listGross, savings: Math.max(0, listGross - gross) };
+  return (
+    <Modal open onClose={onClose} title="Sale discount" size="sm">
+      <div className="space-y-3">
+        <p className="text-xs text-ink-500">Applied to every item in the cart, on top of any line discount.</p>
+        <div>
+          <label className="mb-1 block text-xs font-medium text-ink-600" htmlFor="sale-discount">
+            Discount %
+          </label>
+          <input
+            id="sale-discount"
+            className="input"
+            type="number"
+            min={0}
+            max={100}
+            step="0.01"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            autoFocus
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {[5, 10, 15, 20, 25].map((p) => (
+            <button key={p} type="button" className="chip border border-ink-200 bg-white text-ink-700 hover:bg-ink-50" onClick={() => setValue(String(p))}>
+              {p}%
+            </button>
+          ))}
+        </div>
+        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+        <div className="flex items-center justify-between gap-2">
+          <button type="button" className="btn-ghost text-xs text-rose-600" onClick={() => onApply(0)}>
+            Remove discount
+          </button>
+          <div className="flex gap-2">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn-primary" onClick={submit}>Apply</button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
 }
 
 async function getTpin(): Promise<string | null> {
@@ -1166,11 +1229,12 @@ function WaitingScreen({
 }
 
 function LineEditor({
-  line, canPrice, canDiscount, onClose, onSave,
+  line, canPrice, canDiscount, saleDiscount, onClose, onSave,
 }: {
   line: CartLine;
   canPrice: boolean;
   canDiscount: boolean;
+  saleDiscount: number;
   onClose: () => void;
   onSave: (next: { price?: number; discountPercent?: number }) => void;
 }) {
@@ -1185,7 +1249,7 @@ function LineEditor({
     ...line,
     price: Number.isFinite(parsedPrice) ? parsedPrice : original,
     discountPercent: Number.isFinite(parsedDiscount) ? parsedDiscount : 0,
-  });
+  }, saleDiscount);
 
   const submit = () => {
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {

@@ -1,6 +1,7 @@
 import type { PrinterSettings, CompanySettings, SalePayment } from "./types";
 import { supabase } from "./supabase";
 import { formatDate, formatMoney } from "./money";
+import { varianceLabel } from "./shift";
 import { getActiveStoreId } from "./activeStore";
 import { cacheConfig, readCachedConfig } from "./repo/config";
 import type { DesktopPrinterInfo } from "../types/desktop";
@@ -67,6 +68,35 @@ export interface ReceiptPrintData {
   refund?: boolean;
   refundReason?: string | null;
   originalReceiptNo?: string | null;
+}
+
+/**
+ * The numbers printed on an end-of-shift (Z) report. Built from the Shift
+ * Report screen, which already computes all of these from local sales and cash
+ * movements, so printing needs no network or extra queries.
+ */
+export interface ZReportData {
+  shiftDate: string;
+  brandName?: string;
+  locationName?: string | null;
+  cashierName: string;
+  openedAt: string;
+  closedAt: string;
+  openingFloat: number;
+  transactionCount: number;
+  itemCount: number;
+  grossSales: number;
+  refunds: number;
+  tax: number;
+  cashSales: number;
+  payIn: number;
+  payOut: number;
+  expenses: number;
+  expectedCash: number;
+  countedCash: number;
+  variance: number;
+  companyAddress?: string;
+  footerText?: string;
 }
 
 export function defaultPrinterSettings(): PrinterSettings {
@@ -1489,6 +1519,306 @@ export async function printTestReceipt(printer: PrinterSettings): Promise<Connec
   }
 
   return printViaBrowser(buildTestReceiptHTML(printer));
+}
+
+// ---------------------------------------------------------------------------
+// Z-report (end of shift)
+// ---------------------------------------------------------------------------
+
+function buildZReportEscPos(data: ZReportData, printer: PrinterSettings): Uint8Array {
+  const builder = createEscPosBuilder(printer);
+  const baseSize = printer.font_size_wn || 23;
+
+  builder.push(escPosCommand(printer.comm_initial, DEFAULT_COMMANDS.init));
+  builder.push([0x1b, 0x74, 0x00]);
+  if (printer.enable_beep || printer.beep_on_print) builder.beep();
+
+  builder.align("center");
+  builder.bold(true);
+  builder.size(baseSize + 10);
+  builder.line("Z REPORT");
+  builder.size(baseSize);
+  builder.line("END OF SHIFT");
+  builder.bold(false);
+
+  builder.align("left");
+  builder.divider();
+  builder.line(data.brandName?.trim() || "LUSAKA RETAIL");
+  if (data.locationName) builder.line(data.locationName);
+  builder.row("Shift:", data.shiftDate);
+  builder.row("Cashier:", data.cashierName);
+  builder.row("Opened:", formatDate(data.openedAt));
+  builder.row("Closed:", formatDate(data.closedAt));
+
+  builder.divider();
+  builder.bold(true);
+  builder.line("SALES");
+  builder.bold(false);
+  builder.row("Transactions", String(data.transactionCount));
+  builder.row("Items sold", String(data.itemCount));
+  builder.row("Gross sales", formatMoney(data.grossSales));
+  builder.row("Refunds", formatMoney(data.refunds));
+  builder.row("VAT collected", formatMoney(data.tax));
+
+  builder.divider();
+  builder.bold(true);
+  builder.line("CASH DRAWER");
+  builder.bold(false);
+  builder.row("Opening float", formatMoney(data.openingFloat));
+  builder.row("Cash sales", formatMoney(data.cashSales));
+  builder.row("Pay in", formatMoney(data.payIn));
+  builder.row("Pay out", formatMoney(data.payOut));
+  builder.row("Expenses", formatMoney(data.expenses));
+  builder.row("Expected cash", formatMoney(data.expectedCash));
+  builder.bold(true);
+  builder.row("Counted cash", formatMoney(data.countedCash));
+  builder.row("Variance", `${formatMoney(data.variance)} ${varianceLabel(data.variance)}`);
+  builder.bold(false);
+
+  builder.divider();
+  builder.line("Cashier: ______________");
+  builder.line("Manager: ______________");
+  builder.feed(1);
+  builder.align("center");
+  builder.line(`Printed ${formatDate(new Date().toISOString())}`);
+  const footer = data.footerText?.trim();
+  if (footer) builder.line(footer);
+  builder.feed(3);
+  builder.cut();
+
+  return concatBytes(builder.chunks);
+}
+
+export function buildZReportHTML(data: ZReportData, printer: PrinterSettings): string {
+  const width = paperMillimetres(printer);
+  const brand = data.brandName?.trim() || "LUSAKA RETAIL";
+  const row = (label: string, value: string, bold = false) =>
+    `<div class="row${bold ? " bold" : ""}"><span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>`;
+  const footer = data.footerText?.trim();
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Z report ${escapeHtml(data.shiftDate)}</title>
+  <style>
+    @page { size: ${width}mm auto; margin: 0; }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { width: ${width}mm; margin: 0; padding: 3mm 4mm; font-family: 'Courier New', monospace; font-size: 12px; color: #000; line-height: 1.4; }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .lg { font-size: 16px; }
+    .sm { font-size: 10px; }
+    .dashed { border-top: 1px dashed #000; margin: 6px 0; }
+    .row { display: flex; justify-content: space-between; gap: 8px; }
+    .section { font-weight: 700; margin-top: 2px; }
+  </style></head><body>
+    <div class="center bold lg">Z REPORT</div>
+    <div class="center sm">END OF SHIFT</div>
+    <div class="dashed"></div>
+    <div class="bold">${escapeHtml(brand)}</div>
+    ${data.locationName ? `<div class="sm">${escapeHtml(data.locationName)}</div>` : ""}
+    ${row("Shift:", data.shiftDate)}
+    ${row("Cashier:", data.cashierName)}
+    ${row("Opened:", formatDate(data.openedAt))}
+    ${row("Closed:", formatDate(data.closedAt))}
+    <div class="dashed"></div>
+    <div class="section">SALES</div>
+    ${row("Transactions", String(data.transactionCount))}
+    ${row("Items sold", String(data.itemCount))}
+    ${row("Gross sales", formatMoney(data.grossSales))}
+    ${row("Refunds", formatMoney(data.refunds))}
+    ${row("VAT collected", formatMoney(data.tax))}
+    <div class="dashed"></div>
+    <div class="section">CASH DRAWER</div>
+    ${row("Opening float", formatMoney(data.openingFloat))}
+    ${row("Cash sales", formatMoney(data.cashSales))}
+    ${row("Pay in", formatMoney(data.payIn))}
+    ${row("Pay out", formatMoney(data.payOut))}
+    ${row("Expenses", formatMoney(data.expenses))}
+    ${row("Expected cash", formatMoney(data.expectedCash))}
+    ${row("Counted cash", formatMoney(data.countedCash), true)}
+    ${row("Variance", `${formatMoney(data.variance)} ${varianceLabel(data.variance)}`, true)}
+    <div class="dashed"></div>
+    <div class="row"><span>Cashier: ____________</span><span>Manager: ____________</span></div>
+    <div class="dashed"></div>
+    <div class="center sm">Printed ${escapeHtml(formatDate(new Date().toISOString()))}</div>
+    ${footer ? `<div class="center sm">${escapeHtml(footer)}</div>` : ""}
+  </body></html>`;
+}
+
+export async function printZReport(
+  data: ZReportData,
+  printerInput: PrinterSettings | null | undefined,
+): Promise<ConnectionTestResult> {
+  const printer = resolvedPrinter(printerInput);
+
+  if (printer.connection_type === "bluetooth") {
+    return printViaBluetooth(printer, "Z-report", () => buildZReportEscPos(data, printer));
+  }
+
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(printer, "Z-report", buildZReportEscPos(data, printer));
+    if (raw) return raw;
+  }
+
+  return printViaBrowser(buildZReportHTML(data, printer));
+}
+
+// ---------------------------------------------------------------------------
+// Credit slip (pay-later / customer account)
+// ---------------------------------------------------------------------------
+
+/**
+ * A slip handed to a customer who takes goods on account. It repeats the
+ * receipt's items and shows what has been paid and what is still owed, with a
+ * signature line. Printed from the sale receipt or from Sales, so it works
+ * offline with the same printer pipeline as receipts.
+ */
+export interface CreditSlipData {
+  slipNo: string;
+  date: string;
+  brandName?: string;
+  companyAddress?: string;
+  locationName?: string | null;
+  cashierName?: string | null;
+  customerName: string;
+  customerPhone?: string | null;
+  items: { description: string; qty: number; unitPrice: number; lineTotal: number }[];
+  total: number;
+  /** Amount already settled (deposit or payments recorded so far). */
+  paid: number;
+  balanceDue: number;
+  dueDate?: string | null;
+  footerText?: string;
+}
+
+function buildCreditSlipEscPos(data: CreditSlipData, printer: PrinterSettings): Uint8Array {
+  const builder = createEscPosBuilder(printer);
+  const width = charactersPerLine(printer);
+  const baseSize = printer.font_size_wn || 23;
+
+  builder.push(escPosCommand(printer.comm_initial, DEFAULT_COMMANDS.init));
+  builder.push([0x1b, 0x74, 0x00]);
+  if (printer.enable_beep || printer.beep_on_print) builder.beep();
+
+  builder.align("center");
+  builder.bold(true);
+  builder.size(baseSize + 10);
+  builder.line("CREDIT SLIP");
+  builder.size(baseSize);
+  builder.line("ON ACCOUNT");
+  builder.bold(false);
+
+  builder.align("left");
+  builder.divider();
+  builder.line(data.brandName?.trim() || "LUSAKA RETAIL");
+  if (data.companyAddress) builder.line(data.companyAddress);
+  if (data.locationName) builder.line(data.locationName);
+  builder.row("Slip #:", data.slipNo);
+  builder.row("Date:", formatDate(data.date));
+  if (data.cashierName) builder.row("Cashier:", data.cashierName);
+  builder.row("Customer:", data.customerName);
+  if (data.customerPhone) builder.row("Phone:", data.customerPhone);
+
+  builder.divider();
+  builder.bold(true);
+  builder.line("ITEMS");
+  builder.bold(false);
+  for (const item of data.items) {
+    const amount = moneyPlain(item.lineTotal);
+    const label = `${item.qty} x ${item.description}`;
+    for (const line of wrapText(label, Math.max(8, width - amount.length - 1))) {
+      builder.line(line);
+    }
+    builder.row(`   @ ${formatMoney(item.unitPrice)}`, formatMoney(item.lineTotal));
+  }
+
+  builder.divider();
+  builder.row("Total", formatMoney(data.total));
+  builder.row("Paid to date", formatMoney(data.paid));
+  builder.bold(true);
+  builder.row("BALANCE DUE", formatMoney(data.balanceDue));
+  builder.bold(false);
+  if (data.dueDate) builder.row("Please pay by:", data.dueDate);
+
+  builder.divider();
+  builder.line("Customer signature: ______________");
+  builder.line("Cashier: ____________");
+  builder.feed(1);
+  builder.align("center");
+  builder.line(data.footerText?.trim() || "Thank you. Please settle the balance on time.");
+  builder.feed(3);
+  builder.cut();
+
+  return concatBytes(builder.chunks);
+}
+
+export function buildCreditSlipHTML(data: CreditSlipData, printer: PrinterSettings): string {
+  const width = paperMillimetres(printer);
+  const brand = data.brandName?.trim() || "LUSAKA RETAIL";
+  const row = (label: string, value: string, bold = false) =>
+    `<div class="row${bold ? " bold" : ""}"><span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>`;
+  const items = data.items
+    .map(
+      (item) => `<div class="item"><div>${escapeHtml(`${item.qty} x ${item.description}`)}</div>
+        <div class="row sm"><span>@ ${escapeHtml(formatMoney(item.unitPrice))}</span><span>${escapeHtml(formatMoney(item.lineTotal))}</span></div></div>`,
+    )
+    .join("");
+  const footer = data.footerText?.trim();
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Credit slip ${escapeHtml(data.slipNo)}</title>
+  <style>
+    @page { size: ${width}mm auto; margin: 0; }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { width: ${width}mm; margin: 0; padding: 3mm 4mm; font-family: 'Courier New', monospace; font-size: 12px; color: #000; line-height: 1.4; }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .lg { font-size: 16px; }
+    .sm { font-size: 10px; }
+    .dashed { border-top: 1px dashed #000; margin: 6px 0; }
+    .row { display: flex; justify-content: space-between; gap: 8px; }
+    .section { font-weight: 700; margin-top: 2px; }
+    .item { margin-bottom: 3px; }
+  </style></head><body>
+    <div class="center bold lg">CREDIT SLIP</div>
+    <div class="center sm">ON ACCOUNT</div>
+    <div class="dashed"></div>
+    <div class="bold">${escapeHtml(brand)}</div>
+    ${data.companyAddress ? `<div class="sm">${escapeHtml(data.companyAddress)}</div>` : ""}
+    ${data.locationName ? `<div class="sm">${escapeHtml(data.locationName)}</div>` : ""}
+    ${row("Slip #:", data.slipNo)}
+    ${row("Date:", formatDate(data.date))}
+    ${data.cashierName ? row("Cashier:", data.cashierName) : ""}
+    ${row("Customer:", data.customerName)}
+    ${data.customerPhone ? row("Phone:", data.customerPhone) : ""}
+    <div class="dashed"></div>
+    <div class="section">ITEMS</div>
+    ${items}
+    <div class="dashed"></div>
+    ${row("Total", formatMoney(data.total))}
+    ${row("Paid to date", formatMoney(data.paid))}
+    ${row("BALANCE DUE", formatMoney(data.balanceDue), true)}
+    ${data.dueDate ? row("Please pay by:", data.dueDate) : ""}
+    <div class="dashed"></div>
+    <div class="row"><span>Customer signature: ________</span><span>Cashier: ______</span></div>
+    <div class="dashed"></div>
+    ${footer ? `<div class="center sm">${escapeHtml(footer)}</div>` : ""}
+  </body></html>`;
+}
+
+export async function printCreditSlip(
+  data: CreditSlipData,
+  printerInput: PrinterSettings | null | undefined,
+): Promise<ConnectionTestResult> {
+  const printer = resolvedPrinter(printerInput);
+
+  if (printer.connection_type === "bluetooth") {
+    return printViaBluetooth(printer, "credit slip", () => buildCreditSlipEscPos(data, printer));
+  }
+
+  if (printer.connection_type === "usb" || printer.connection_type === "network") {
+    const raw = await printViaDesktopRaw(printer, "credit slip", buildCreditSlipEscPos(data, printer));
+    if (raw) return raw;
+  }
+
+  return printViaBrowser(buildCreditSlipHTML(data, printer));
 }
 
 // ---------------------------------------------------------------------------

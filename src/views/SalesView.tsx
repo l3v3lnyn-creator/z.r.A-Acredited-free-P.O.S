@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { supabase } from "../lib/supabase";
 import type { ZraInvoice } from "../lib/types";
-import { formatMoney, formatDate } from "../lib/money";
+import { formatMoney, formatDate, round2 } from "../lib/money";
 import { getSaleDetails, buildZraReceiptUrl, type SaleDetailsResult } from "../lib/zra";
-import { printReceipt, type ReceiptPrintData } from "../lib/printer";
+import { printReceipt, printCreditSlip, type ReceiptPrintData } from "../lib/printer";
 import { Modal } from "../components/Modal";
 import { Spinner } from "../components/Spinner";
 import { EmptyState } from "../components/EmptyState";
@@ -236,7 +236,9 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [saleDetails, setSaleDetails] = useState<SaleDetailsResult | null>(null);
   const [printing, setPrinting] = useState(false);
+  const [slipPrinting, setSlipPrinting] = useState(false);
   const [printResult, setPrintResult] = useState<{ kind: "success" | "error"; message: string; detail?: string } | null>(null);
+  const [slipResult, setSlipResult] = useState<{ kind: "success" | "error"; message: string; detail?: string } | null>(null);
   const [showSystemFallback, setShowSystemFallback] = useState(false);
 
   useEffect(() => {
@@ -334,6 +336,45 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
     }
   };
 
+  const balanceDue = Number(sale.balance_due ?? 0);
+
+  const handlePrintCreditSlip = async () => {
+    if (slipPrinting || balanceDue <= 0) return;
+    setSlipPrinting(true);
+    setSlipResult(null);
+    try {
+      const total = Number(sale.tot_amt ?? 0);
+      const result = await printCreditSlip(
+        {
+          slipNo: String(sale.local_receipt_no ?? sale.rcpt_no ?? sale.localid.slice(0, 8)),
+          date: sale.created_at,
+          cashierName: sale.user_name,
+          customerName: sale.customer_name?.trim() || "Customer",
+          items: sale.lines.map((line) => {
+            const qty = Number(line.qty) || 0;
+            const lineTotal = Number(line.lineTotal ?? 0);
+            const unitPrice = Number(line.unitPrice ?? (qty > 0 ? lineTotal / qty : lineTotal));
+            return { description: line.description ?? line.plu, qty, unitPrice, lineTotal };
+          }),
+          total,
+          paid: round2(total - balanceDue),
+          balanceDue,
+          footerText: "Please settle the balance at your earliest convenience.",
+        },
+        printer,
+      );
+      setSlipResult({ kind: result.ok ? "success" : "error", message: result.message, detail: result.detail });
+    } catch (err) {
+      setSlipResult({
+        kind: "error",
+        message: "The credit slip could not be printed.",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSlipPrinting(false);
+    }
+  };
+
   return (
     <Modal open onClose={onClose} title={sale.refund ? "Credit note" : "Receipt"} size="sm">
       <div className="rounded-lg border border-dashed border-ink-300 bg-white p-4 font-mono text-xs text-ink-800">
@@ -361,6 +402,9 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
           <div className="flex justify-between"><span>VAT</span><span>{formatMoney(sale.tot_tax_amt ?? 0)}</span></div>
         )}
         <div className="flex justify-between font-bold"><span>TOTAL</span><span>{formatMoney(sale.tot_amt ?? 0)}</span></div>
+        {balanceDue > 0 && (
+          <div className="flex justify-between font-bold text-rose-700"><span>BALANCE DUE</span><span>{formatMoney(balanceDue)}</span></div>
+        )}
         <div className="my-2 border-t border-dashed border-ink-300" />
         {qrDataUrl && sale.sale_status !== "not_required" && (
           <div className="flex justify-center my-2"><img src={qrDataUrl} width={140} height={140} alt="ZRA QR Code" /></div>
@@ -377,6 +421,13 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
             <p className="font-semibold">{printResult.kind === "success" ? "Receipt sent" : "Could not print"}</p>
             <p className="mt-0.5">{printResult.message}</p>
             {printResult.detail && <p className="mt-1 opacity-80">{printResult.detail}</p>}
+          </div>
+        )}
+        {slipResult && (
+          <div className={`rounded-lg border p-3 text-xs ${slipResult.kind === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+            <p className="font-semibold">{slipResult.kind === "success" ? "Credit slip sent" : "Could not print the credit slip"}</p>
+            <p className="mt-0.5">{slipResult.message}</p>
+            {slipResult.detail && <p className="mt-1 opacity-80">{slipResult.detail}</p>}
           </div>
         )}
         {confirmClear ? (
@@ -401,6 +452,17 @@ function ReceiptModal({ sale, onClose, onClear, confirmClear, clearing, onConfir
             {(sale.payment_status === "credit" || Number(sale.balance_due ?? 0) > 0) && (
               <button className="btn-outline text-xs" onClick={onMarkPaid} title="Record a full or part payment">
                 Record payment
+              </button>
+            )}
+            {balanceDue > 0 && (
+              <button
+                className="btn-outline text-xs"
+                onClick={() => void handlePrintCreditSlip()}
+                disabled={slipPrinting || printerLoading}
+                title="Print the customer's credit slip"
+              >
+                {slipPrinting ? <Spinner size={14} /> : null}
+                {slipPrinting ? "Printing…" : "Credit slip"}
               </button>
             )}
             {onRefund && (
