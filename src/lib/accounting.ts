@@ -947,6 +947,59 @@ export async function postRefundJournal(storeId: string, refund: RefundJournalIn
   }
 }
 
+// ── Purchases ────────────────────────────────────────────────────────────────
+
+export interface PurchaseReceiptJournalInput {
+  receiptId: string;
+  date: string;
+  amount: number;
+  supplierName?: string | null;
+  poNumber?: string | null;
+}
+
+/**
+ * Post goods received from a supplier: Inventory goes up, Accounts Payable
+ * goes up. Called once per receiving action, so partial deliveries build the
+ * payable in steps. Never blocks receiving if accounting is unavailable.
+ */
+export async function postPurchaseReceiptJournal(
+  storeId: string,
+  input: PurchaseReceiptJournalInput,
+): Promise<void> {
+  try {
+    const amount = round2(input.amount);
+    if (amount <= 0 || !input.receiptId) return;
+
+    await ensureChartOfAccounts(storeId);
+
+    const existing = (await db.journal_entries.where({ store_id: storeId }).toArray()).find(
+      (e) => e.source === "purchase" && e.source_id === input.receiptId,
+    );
+    if (existing) return;
+
+    const accounts = await listAccounts(storeId);
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const inventory = byCode.get("1200");
+    const payable = byCode.get("2000");
+    if (!inventory || !payable) return;
+
+    const who = input.supplierName ? ` from ${input.supplierName}` : "";
+    await postJournal(storeId, {
+      date: input.date,
+      memo: `Goods received ${input.poNumber ?? ""}${who}`.trim(),
+      reference: input.poNumber ?? null,
+      source: "purchase",
+      sourceId: input.receiptId,
+      lines: [
+        { accountId: inventory.id, debit: amount },
+        { accountId: payable.id, credit: amount },
+      ],
+    });
+  } catch (err) {
+    console.warn("Could not post purchase receipt journal:", err);
+  }
+}
+
 // ── Employees & payroll ──────────────────────────────────────────────────────
 
 export interface EmployeeInput {

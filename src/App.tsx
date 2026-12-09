@@ -55,6 +55,10 @@ import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { useTheme } from "./hooks/useTheme";
 import { setActiveStoreId } from "./lib/activeStore";
 import { initSync } from "./lib/sync/engine";
+import { useIdleLock } from "./hooks/useIdleLock";
+import { LockScreen } from "./components/LockScreen";
+import { BackupReminder } from "./components/BackupReminder";
+import { setAuditActor } from "./lib/audit";
 
 type Tab = "register" | "products" | "inventory" | "tables" | "kitchen" | "sales" | "dashboard" | "management" | "compliance" | "users" | "settings";
 
@@ -115,6 +119,15 @@ export default function App() {
   const toasts = useToasts();
   const auth = useAuth();
 
+  // Every audit row written from now on is attributed to this person.
+  useEffect(() => {
+    setAuditActor({
+      id: auth.user?.id ?? null,
+      name: auth.user?.fullName ?? auth.user?.email ?? null,
+      role: auth.user?.role ?? null,
+    });
+  }, [auth.user]);
+
   const activeStore = auth.user?.activeStoreId ?? auth.user?.stores[0]?.id ?? null;
 
   // Repositories and the sync engine read the active store outside React.
@@ -161,6 +174,7 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
   const activeStoreId = auth.user!.activeStoreId ?? auth.user!.stores[0].id;
   const { appearance, toggleAppearance } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const idle = useIdleLock(true);
 
   const TAB_META = isHospitality ? HOSPITALITY_TABS : isServiceMode ? RESTAURANT_TABS : RETAIL_TABS;
 
@@ -202,6 +216,7 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
       keywords: "theme dark light",
       run: toggleAppearance,
     },
+    { id: "lock-till", label: "Lock till", group: "Account", keywords: "lock secure idle", run: idle.lockNow },
     { id: "sign-out", label: "Sign out", group: "Account", keywords: "logout exit", run: auth.signOut },
   ];
 
@@ -252,6 +267,7 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
           onOpenPalette={() => setPaletteOpen(true)}
         />
         <OfflineBanner />
+        <BackupReminder toasts={toasts} />
         <main ref={mainRef} className="app-main min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <Suspense
             fallback={
@@ -301,6 +317,21 @@ function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) =>
           onClose={() => setPaletteOpen(false)}
           commands={paletteCommands}
         />
+        {idle.locked && (
+          <LockScreen
+            user={{ fullName: auth.user!.fullName, email: auth.user!.email, role: auth.user!.role }}
+            minutes={idle.minutes}
+            onUnlock={async (password) => {
+              const result = await auth.signIn(auth.user!.email, password);
+              if (result.ok) idle.unlock();
+              return result;
+            }}
+            onSignOut={() => {
+              idle.unlock();
+              void auth.signOut();
+            }}
+          />
+        )}
       </div>
     </ActiveLocationProvider>
   );

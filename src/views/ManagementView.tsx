@@ -21,8 +21,9 @@ import { ReceiptsReport } from "./ReceiptsReport";
 import { AccountingView } from "./AccountingView";
 import { PayrollView } from "./PayrollView";
 import { LocationsPanel } from "./LocationsPanel";
+import { AuditLogPanel } from "../components/AuditLogPanel";
 
-type Sub = "overview" | "sales" | "products" | "inventory" | "expenses" | "cash" | "company" | "shift" | "tax" | "staff" | "receipts" | "accounting" | "payroll" | "locations";
+type Sub = "overview" | "sales" | "products" | "inventory" | "expenses" | "cash" | "company" | "shift" | "tax" | "staff" | "receipts" | "accounting" | "payroll" | "locations" | "audit";
 
 const SUB_TABS: { id: Sub; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -39,6 +40,7 @@ const SUB_TABS: { id: Sub; label: string }[] = [
   { id: "accounting", label: "Accounting" },
   { id: "payroll", label: "Payroll" },
   { id: "locations", label: "Warehouses" },
+  { id: "audit", label: "Activity Log" },
 ];
 
 export function ManagementView({ toasts }: { toasts: Toasts }) {
@@ -59,9 +61,10 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
   const locFilter = locationId && locationId !== "all" ? locationId : null;
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const storeId = getActiveStoreId();
-      if (!storeId) { setLoading(false); return; }
+      if (!storeId) { if (!cancelled) setLoading(false); return; }
       setLoading(true);
       let since: Date;
       let until: Date | null = null;
@@ -80,6 +83,9 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
           localProducts(storeId),
           localCashTransactions(storeId, { since, until, locationId }),
         ]);
+        // A newer run (new range, new location, or a fresh save) wins: an old
+        // request resolving late must not overwrite fresher local data.
+        if (cancelled) return;
         setSales(cachedSales);
         setProducts(cachedProd);
         setCashTx(cachedCash);
@@ -99,6 +105,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
             cashQ,
             supabase.from("user_profiles").select("id, full_name, email, role").eq("is_active", true).order("full_name", { ascending: true }),
           ]);
+          if (cancelled) return;
           if (!sRes.error) {
             // Merge instead of replace: a sale rung up offline is in Dexie but
             // not on the server yet, so replacing would make it vanish from the
@@ -113,15 +120,30 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
             );
           }
           if (!pRes.error) setProducts((pRes.data as ZraProduct[]) ?? []);
-          if (!cRes.error) setCashTx((cRes.data as CashTransaction[]) ?? []);
+          if (!cRes.error) {
+            // Same rule as sales: a pay-in recorded offline lives only in Dexie
+            // until the outbox drains, so keep local-only rows instead of
+            // replacing them with the server list.
+            const serverCash = (cRes.data as CashTransaction[]) ?? [];
+            const serverIds = new Set(serverCash.map((c) => c.id));
+            const localOnly = cachedCash.filter((c) => !serverIds.has(c.id));
+            setCashTx(
+              [...serverCash, ...localOnly].sort((a, b) =>
+                String(b.created_at).localeCompare(String(a.created_at)),
+              ),
+            );
+          }
           if (!uRes.error) setStaff((uRes.data as { id: string; full_name: string; email: string; role: string }[]) ?? []);
         }
       } catch {
         // Offline
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [locationId, range, fromDate, toDate, refreshKey]);
 
   if (loading) return <PageSkeleton />;
@@ -186,6 +208,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
           {sub === "accounting" && <AccountingView toasts={toasts} />}
           {sub === "payroll" && <PayrollView toasts={toasts} />}
           {sub === "locations" && <LocationsPanel toasts={toasts} />}
+          {sub === "audit" && <AuditLogPanel toasts={toasts} />}
         </div>
       </div>
     </div>

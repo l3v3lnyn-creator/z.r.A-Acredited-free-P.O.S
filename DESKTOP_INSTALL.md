@@ -87,11 +87,16 @@ That creates `release\win-unpacked\Lusaka POS.exe`.
 
 - **Unsigned installer:** the build is not code-signed yet, so Windows SmartScreen
   may show “Windows protected your PC”. Choose **More info → Run anyway**.
-  For public distribution, buy a code-signing certificate and configure
-  `win.certificateFile` / `win.certificatePassword` (or a cloud signing service)
-  in `package.json`.
-- **No auto-update yet:** publish a new `LusakaPOS-Setup-x.y.z.exe` and run it to
-  upgrade. Bump `version` in `package.json` before each release.
+  For public distribution, buy a code-signing certificate and set `CSC_LINK` and
+  `CSC_KEY_PASSWORD` when building (electron-builder signs automatically).
+  Auto-update should only be enabled for signed builds: Windows will not install
+  an update whose publisher changes.
+- **Auto-update:** packaged builds check GitHub Releases 12 seconds after start,
+  download a newer version in the background, and ask the user to restart.
+  The feed is configured in `package.json` under `build.publish`. To publish,
+  bump `version`, then run `npx electron-builder --win nsis --publish always`
+  with a `GH_TOKEN`. Set `LUSAKA_DISABLE_UPDATES=1` to turn checks off on a
+  specific PC (for example, a till pinned to a validated version).
 - **Password-reset emails:** the desktop origin is `app://pos`, so links in
   Supabase auth emails will not reopen the app. Keep email confirmation disabled
   (as it is now) or use an in-app reset flow.

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getActiveStoreId } from "../lib/activeStore";
-import { newId } from "../lib/db";
+import { newId, type LocalStockTake, type LocalSupplier } from "../lib/db";
 import { adjustStock, queueLocationSave, queueProductSave } from "../lib/repo/catalog";
 import { queuePurchaseOrderCreate, queuePurchaseOrderReceive } from "../lib/repo/purchaseOrders";
+import { listSuppliers, saveSupplier, archiveSupplier } from "../lib/repo/suppliers";
+import { createStockTake, deleteStockTake, listStockTakes, postStockTake, readStockTake, saveStockTakeCounts, type StockTakeSnapshot } from "../lib/repo/stockTakes";
 import { useInventory, usePurchaseOrders, type InventoryRow, type LocationStockMap } from "../hooks/useInventory";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { formatMoney, formatDate } from "../lib/money";
@@ -17,6 +19,7 @@ function PackageX({ className = "" }: { className?: string }) { return <svg clas
 function TrendingDown({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 17 14 9l-4 4-8-8" /><path d="M16 17h6v-6" /></svg>; }
 function ArrowLeftRight({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3 4 7l4 4" /><path d="M4 7h16" /><path d="m16 21 4-4-4-4" /><path d="M20 17H4" /></svg>; }
 function ClipboardList({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="M12 11h4" /><path d="M12 16h4" /><path d="M8 11h.01" /><path d="M8 16h.01" /></svg>; }
+function Truck({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2" /><path d="M15 18H9" /><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14" /><circle cx="17" cy="18" r="2" /><circle cx="7" cy="18" r="2" /></svg>; }
 function MapPin({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>; }
 function ChevronDown({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>; }
 function Plus({ className = "" }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke={ic} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14" /><path d="M12 5v14" /></svg>; }
@@ -27,7 +30,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ListPageSkeleton } from "../components/Skeleton";
 import type { Toasts } from "../hooks/useToasts";
 
-type SubTab = "overview" | "all" | "lowstock" | "movements" | "transfers" | "orders" | "locations";
+type SubTab = "overview" | "all" | "lowstock" | "movements" | "transfers" | "orders" | "stocktake" | "suppliers" | "locations";
 
 const SUB_TABS: { id: SubTab; label: string; icon: React.ReactNode }[] = [
   { id: "overview", label: "Overview", icon: <Boxes className="h-4 w-4" /> },
@@ -36,6 +39,8 @@ const SUB_TABS: { id: SubTab; label: string; icon: React.ReactNode }[] = [
   { id: "movements", label: "Movements", icon: <ArrowLeftRight className="h-4 w-4" /> },
   { id: "transfers", label: "Transfers", icon: <ArrowLeftRight className="h-4 w-4" /> },
   { id: "orders", label: "Purchase Orders", icon: <ClipboardList className="h-4 w-4" /> },
+  { id: "stocktake", label: "Stock Take", icon: <ClipboardList className="h-4 w-4" /> },
+  { id: "suppliers", label: "Suppliers", icon: <Truck className="h-4 w-4" /> },
   { id: "locations", label: "Locations", icon: <MapPin className="h-4 w-4" /> },
 ];
 
@@ -63,6 +68,21 @@ export function InventoryView({ toasts }: { toasts: Toasts }) {
   const { locationId } = useActiveLocation();
   const inv = useInventory(locationId);
   const pos = usePurchaseOrders();
+  const [suppliers, setSuppliers] = useState<LocalSupplier[]>([]);
+
+  const reloadSuppliers = useCallback(async () => {
+    const storeId = getActiveStoreId();
+    if (!storeId) { setSuppliers([]); return; }
+    try {
+      setSuppliers(await listSuppliers(storeId));
+    } catch {
+      setSuppliers([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadSuppliers();
+  }, [reloadSuppliers]);
 
   if (inv.loading && sub !== "orders") return <ListPageSkeleton rows={8} cols={5} />;
 
@@ -89,7 +109,9 @@ export function InventoryView({ toasts }: { toasts: Toasts }) {
         {sub === "lowstock" && <LowStock products={inv.products} toasts={toasts} locations={inv.locations} onReload={inv.reload} />}
         {sub === "movements" && <Movements adjustments={inv.adjustments} products={inv.products} />}
         {sub === "transfers" && <Transfers products={inv.products} locations={inv.locations} stockLevels={inv.stockLevels} toasts={toasts} onReload={inv.reload} />}
-        {sub === "orders" && <PurchaseOrders toasts={toasts} poHook={pos} invProducts={inv.products} locations={inv.locations} onInvReload={inv.reload} />}
+        {sub === "orders" && <PurchaseOrders toasts={toasts} poHook={pos} invProducts={inv.products} locations={inv.locations} suppliers={suppliers} onInvReload={inv.reload} />}
+        {sub === "stocktake" && <StockTake locations={inv.locations} toasts={toasts} onReload={inv.reload} />}
+        {sub === "suppliers" && <Suppliers toasts={toasts} suppliers={suppliers} onReload={reloadSuppliers} />}
         {sub === "locations" && <Locations locations={inv.locations} toasts={toasts} onReload={inv.reload} />}
       </div>
     </div>
@@ -866,9 +888,423 @@ function TransferModal({ products, locations, stockLevels, toasts, onClose, onSa
   );
 }
 
+/* ---------- Stock take ---------- */
+
+function StockTake({ locations, toasts, onReload }: { locations: InventoryLocation[]; toasts: Toasts; onReload: () => void }) {
+  const storeId = getActiveStoreId();
+  const [takes, setTakes] = useState<LocalStockTake[]>([]);
+  const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [snapshot, setSnapshot] = useState<StockTakeSnapshot | null>(null);
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState("");
+
+  const reload = useCallback(async () => {
+    if (!storeId) { setTakes([]); return; }
+    try {
+      setTakes(await listStockTakes(storeId));
+    } catch {
+      setTakes([]);
+    }
+  }, [storeId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const open = useCallback(async (id: string) => {
+    if (!storeId) return;
+    const snap = await readStockTake(storeId, id);
+    setSnapshot(snap);
+    setCounts(snap
+      ? Object.fromEntries(snap.lines.map((line) => [line.id, line.counted_qty === null ? "" : String(line.counted_qty)]))
+      : {});
+    setQuery("");
+  }, [storeId]);
+
+  const start = async () => {
+    if (!storeId) { toasts.error("No active store"); return; }
+    setBusy(true);
+    try {
+      const snap = await createStockTake(storeId, locationId || null, note);
+      setSnapshot(snap);
+      setCounts(Object.fromEntries(snap.lines.map((line) => [line.id, ""])));
+      setNote("");
+      await reload();
+      toasts.success(`Stock take ${snap.take.reference} started`);
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not start the stock take");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const flush = async (): Promise<StockTakeSnapshot | null> => {
+    if (!storeId || !snapshot) return null;
+    const parsed: Record<string, number | null> = {};
+    for (const line of snapshot.lines) {
+      const raw = (counts[line.id] ?? "").trim();
+      parsed[line.id] = raw === "" ? null : Number(raw);
+    }
+    const next = await saveStockTakeCounts(storeId, snapshot.take.id, parsed);
+    if (next) {
+      setSnapshot(next);
+      setCounts(Object.fromEntries(next.lines.map((line) => [line.id, line.counted_qty === null ? "" : String(line.counted_qty)])));
+    }
+    return next;
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await flush();
+      toasts.success("Counts saved");
+      await reload();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not save counts");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const post = async () => {
+    if (!snapshot) return;
+    const counted = snapshot.lines.filter((line) => line.counted_qty !== null).length;
+    if (counted === 0) { toasts.error("Enter at least one counted quantity first"); return; }
+    if (!window.confirm(`Post ${snapshot.take.reference}? This adjusts stock for every counted difference.`)) return;
+    setBusy(true);
+    try {
+      const saved = await flush();
+      if (!saved) return;
+      const result = await postStockTake(storeId!, saved.take.id);
+      toasts.success(`Stock take posted · ${result.adjusted} line(s) adjusted`);
+      await open(saved.take.id);
+      await reload();
+      onReload();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not post the stock take");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!storeId || !snapshot) return;
+    if (!window.confirm(`Discard ${snapshot.take.reference}? The counts will be lost.`)) return;
+    setBusy(true);
+    try {
+      await deleteStockTake(storeId, snapshot.take.id);
+      setSnapshot(null);
+      await reload();
+      toasts.success("Stock take discarded");
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not discard the stock take");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (snapshot) {
+    const open = snapshot.take.status === "open";
+    const counted = snapshot.lines.filter((line) => line.counted_qty !== null);
+    const varianceUnits = counted.reduce((sum, line) => sum + Math.abs(line.counted_qty! - line.system_qty), 0);
+    const needle = query.trim().toLowerCase();
+    const lines = needle
+      ? snapshot.lines.filter((line) => line.product_name.toLowerCase().includes(needle))
+      : snapshot.lines;
+    const loc = locations.find((l) => l.id === snapshot.take.location_id);
+
+    return (
+      <div className="p-3 sm:p-4 sm:p-6">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <button className="btn-ghost" onClick={() => { setSnapshot(null); void reload(); }}>← Back</button>
+          <div className="min-w-0">
+            <p className="font-mono text-sm font-semibold text-ink-900">{snapshot.take.reference}</p>
+            <p className="text-xs text-ink-400">
+              {loc?.name ?? "All locations"} · started {formatDate(snapshot.take.started_at)}
+            </p>
+          </div>
+          <span className={`chip ${open ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
+            {open ? "Counting" : "Posted"}
+          </span>
+          <span className="ml-auto text-xs text-ink-500">
+            {counted.length}/{snapshot.lines.length} counted · {varianceUnits.toFixed(2)} unit variance
+          </span>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <input className="input max-w-xs" placeholder="Filter products…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {open && (
+            <>
+              <button className="btn-outline" onClick={save} disabled={busy}>Save counts</button>
+              <button className="btn-primary" onClick={post} disabled={busy || counted.length === 0}>Post variance</button>
+              <button className="btn-ghost text-rose-600" onClick={remove} disabled={busy}>Discard</button>
+            </>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-ink-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="bg-ink-50 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
+              <tr>
+                <th className="px-4 py-2 font-medium">Product</th>
+                <th className="px-4 py-2 text-right font-medium">System</th>
+                <th className="px-4 py-2 text-right font-medium">Counted</th>
+                <th className="px-4 py-2 text-right font-medium">Variance</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {lines.map((line) => {
+                const raw = counts[line.id];
+                const value = raw === undefined || raw.trim() === "" ? null : Number(raw);
+                const variance = value === null || !Number.isFinite(value) ? 0 : value - line.system_qty;
+                return (
+                  <tr key={line.id} className="hover:bg-ink-50/50">
+                    <td className="px-4 py-2 font-medium text-ink-900">{line.product_name}</td>
+                    <td className="px-4 py-2 text-right font-mono text-ink-500">{line.system_qty}</td>
+                    <td className="px-4 py-2 text-right">
+                      <input
+                        className="input ml-auto w-24 text-right"
+                        type="number"
+                        step="0.001"
+                        value={raw ?? ""}
+                        disabled={!open}
+                        onChange={(e) => setCounts((prev) => ({ ...prev, [line.id]: e.target.value }))}
+                        placeholder="—"
+                      />
+                    </td>
+                    <td className={`px-4 py-2 text-right font-mono font-semibold ${
+                      Math.abs(variance) < 0.0005 ? "text-ink-300" : variance > 0 ? "text-emerald-600" : "text-rose-600"
+                    }`}>
+                      {value === null || !Number.isFinite(value) ? "—" : `${variance > 0 ? "+" : ""}${variance.toFixed(2)}`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {lines.length === 0 && <p className="p-6 text-center text-sm text-ink-400">No products match that filter.</p>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-3 sm:p-4 sm:p-6">
+      <div className="mb-3 flex flex-wrap items-end gap-2 rounded-xl border border-ink-200 bg-white p-3">
+        {locations.length > 0 && (
+          <div>
+            <span className="label">Location</span>
+            <select className="input w-auto" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="min-w-[180px] flex-1">
+          <span className="label">Note</span>
+          <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional, e.g. month-end count" />
+        </div>
+        <button className="btn-primary" onClick={start} disabled={busy}>
+          {busy ? <Spinner size={16} /> : <Plus className="h-4 w-4" />}New stock take
+        </button>
+      </div>
+
+      {takes.length === 0 ? (
+        <EmptyState
+          title="No stock takes yet"
+          description="Start a count to compare what is on the shelf with what the system says, then post the differences."
+          icon={<ClipboardList className="h-6 w-6" />}
+          action={<button className="btn-primary" onClick={start} disabled={busy}><Plus className="h-4 w-4" />New stock take</button>}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-ink-200 bg-white">
+          <table className="hidden w-full text-sm md:table">
+            <thead className="bg-ink-50 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
+              <tr>
+                <th className="px-4 py-2 font-medium">Reference</th>
+                <th className="px-4 py-2 font-medium">Location</th>
+                <th className="px-4 py-2 font-medium">Status</th>
+                <th className="px-4 py-2 font-medium">Started</th>
+                <th className="px-4 py-2"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {takes.map((take) => (
+                <tr key={take.id} className="cursor-pointer hover:bg-ink-50" onClick={() => void open(take.id)}>
+                  <td className="px-4 py-2.5 font-mono font-medium text-ink-900">{take.reference}</td>
+                  <td className="px-4 py-2.5 text-ink-600">{locations.find((l) => l.id === take.location_id)?.name ?? "All locations"}</td>
+                  <td className="px-4 py-2.5">
+                    <span className={`chip ${take.status === "open" ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
+                      {take.status === "open" ? "Counting" : "Posted"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-ink-400">{formatDate(take.started_at)}</td>
+                  <td className="px-4 py-2.5 text-right"><button className="btn-ghost text-xs">Open</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="divide-y divide-ink-100 md:hidden">
+            {takes.map((take) => (
+              <button key={take.id} className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => void open(take.id)}>
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-sm font-medium text-ink-900">{take.reference}</p>
+                  <p className="text-xs text-ink-400">{formatDate(take.started_at)}</p>
+                </div>
+                <span className={`chip ${take.status === "open" ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
+                  {take.status === "open" ? "Counting" : "Posted"}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Suppliers ---------- */
+
+function Suppliers({ toasts, suppliers, onReload }: { toasts: Toasts; suppliers: LocalSupplier[]; onReload: () => void }) {
+  const [editing, setEditing] = useState<LocalSupplier | "new" | null>(null);
+
+  const archive = async (supplier: LocalSupplier) => {
+    const storeId = getActiveStoreId();
+    if (!storeId) return;
+    if (!window.confirm(`Archive ${supplier.name}? Existing purchase orders keep the name.`)) return;
+    try {
+      await archiveSupplier(storeId, supplier.id);
+      toasts.success("Supplier archived");
+      onReload();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not archive the supplier");
+    }
+  };
+
+  return (
+    <div className="p-3 sm:p-4 sm:p-6">
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-semibold text-ink-900">Supplier directory</h3>
+          <p className="text-xs text-ink-400">Used to name purchase orders and track what you owe.</p>
+        </div>
+        <button className="btn-primary" onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add supplier</button>
+      </div>
+
+      {suppliers.length === 0 ? (
+        <EmptyState
+          title="No suppliers yet"
+          description="Add the businesses you buy stock from. Purchase orders can then name a supplier and receiving posts to payables."
+          icon={<Truck className="h-6 w-6" />}
+          action={<button className="btn-primary" onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add supplier</button>}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-ink-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="bg-ink-50 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-500">
+              <tr>
+                <th className="px-4 py-2 font-medium">Supplier</th>
+                <th className="hidden px-4 py-2 font-medium sm:table-cell">Contact</th>
+                <th className="px-4 py-2 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {suppliers.map((supplier) => (
+                <tr key={supplier.id} className="hover:bg-ink-50/50">
+                  <td className="px-4 py-3">
+                    <p className="font-medium text-ink-900">{supplier.name}</p>
+                    {supplier.address && <p className="text-xs text-ink-400">{supplier.address}</p>}
+                  </td>
+                  <td className="hidden px-4 py-3 text-xs text-ink-500 sm:table-cell">
+                    {supplier.phone && <p>{supplier.phone}</p>}
+                    {supplier.email && <p>{supplier.email}</p>}
+                    {!supplier.phone && !supplier.email && <span className="text-ink-300">—</span>}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button className="btn-ghost text-xs" onClick={() => setEditing(supplier)}>Edit</button>
+                    <button className="btn-ghost text-xs text-rose-600" onClick={() => void archive(supplier)}>Archive</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {editing && (
+        <SupplierModal
+          supplier={editing === "new" ? null : editing}
+          toasts={toasts}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); onReload(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SupplierModal({ supplier, toasts, onClose, onSaved }: { supplier: LocalSupplier | null; toasts: Toasts; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(supplier?.name ?? "");
+  const [phone, setPhone] = useState(supplier?.phone ?? "");
+  const [email, setEmail] = useState(supplier?.email ?? "");
+  const [address, setAddress] = useState(supplier?.address ?? "");
+  const [notes, setNotes] = useState(supplier?.notes ?? "");
+  const [active, setActive] = useState(supplier?.is_active ?? true);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const storeId = getActiveStoreId();
+    if (!storeId) { toasts.error("No active store"); return; }
+    setBusy(true);
+    try {
+      await saveSupplier(storeId, {
+        id: supplier?.id,
+        name,
+        phone,
+        email,
+        address,
+        notes,
+        isActive: active,
+      });
+      toasts.success(supplier ? "Supplier updated" : "Supplier added");
+      onSaved();
+    } catch (err) {
+      toasts.error(err instanceof Error ? err.message : "Could not save the supplier");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title={supplier ? `Edit ${supplier.name}` : "Add supplier"} size="sm">
+      <form onSubmit={submit} className="space-y-3">
+        <div><label className="label">Name *</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="label">Phone</label><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+          <div><label className="label">Email</label><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+        </div>
+        <div><label className="label">Address</label><input className="input" value={address} onChange={(e) => setAddress(e.target.value)} /></div>
+        <div><label className="label">Notes</label><textarea className="input min-h-[70px]" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Payment terms, contact person…" /></div>
+        {supplier && (
+          <label className="flex items-center gap-2 text-sm text-ink-700">
+            <input type="checkbox" className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" checked={active} onChange={(e) => setActive(e.target.checked)} />
+            Active supplier
+          </label>
+        )}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn-primary" disabled={busy}>{busy ? <Spinner size={16} /> : null}{supplier ? "Save changes" : "Add supplier"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /* ---------- Purchase Orders ---------- */
 
-function PurchaseOrders({ toasts, poHook, invProducts, locations, onInvReload }: { toasts: Toasts; poHook: ReturnType<typeof usePurchaseOrders>; invProducts: InventoryRow[]; locations: InventoryLocation[]; onInvReload: () => void }) {
+function PurchaseOrders({ toasts, poHook, invProducts, locations, suppliers, onInvReload }: { toasts: Toasts; poHook: ReturnType<typeof usePurchaseOrders>; invProducts: InventoryRow[]; locations: InventoryLocation[]; suppliers: LocalSupplier[]; onInvReload: () => void }) {
   const { orders, items, loading, error, reload } = poHook;
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -924,15 +1360,16 @@ function PurchaseOrders({ toasts, poHook, invProducts, locations, onInvReload }:
           </div>
         </div>
       )}
-      {creating && <CreatePOModal products={invProducts} locations={locations} toasts={toasts} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload(); }} />}
-      {activeOrder && <ViewPOModal order={activeOrder} items={activeItems} products={invProducts} locations={locations} toasts={toasts} onClose={() => setViewing(null)} onSaved={() => { reload(); onInvReload(); }} />}
+      {creating && <CreatePOModal products={invProducts} locations={locations} suppliers={suppliers} toasts={toasts} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload(); }} />}
+      {activeOrder && <ViewPOModal order={activeOrder} items={activeItems} products={invProducts} locations={locations} suppliers={suppliers} toasts={toasts} onClose={() => setViewing(null)} onSaved={() => { reload(); onInvReload(); }} />}
     </div>
   );
 }
 
-function CreatePOModal({ products, locations, toasts, onClose, onSaved }: { products: InventoryRow[]; locations: InventoryLocation[]; toasts: Toasts; onClose: () => void; onSaved: () => void }) {
+function CreatePOModal({ products, locations, suppliers, toasts, onClose, onSaved }: { products: InventoryRow[]; locations: InventoryLocation[]; suppliers: LocalSupplier[]; toasts: Toasts; onClose: () => void; onSaved: () => void }) {
   const [lines, setLines] = useState<{ productId: string; qty: number; cost: number }[]>([]);
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
+  const [supplierId, setSupplierId] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -953,6 +1390,7 @@ function CreatePOModal({ products, locations, toasts, onClose, onSaved }: { prod
       const poNumber = `PO-${Date.now().toString().slice(-8)}-${newId().slice(0, 4).toUpperCase()}`;
       await queuePurchaseOrderCreate(storeId, {
         poNumber,
+        supplierId: supplierId || null,
         locationId: locationId || null,
         notes: notes.trim() || null,
         total,
@@ -970,6 +1408,12 @@ function CreatePOModal({ products, locations, toasts, onClose, onSaved }: { prod
   return (
     <Modal open onClose={onClose} title="New purchase order" size="lg">
       <div className="space-y-3">
+        <div><span className="label">Supplier</span>
+          <select className="input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+            <option value="">No supplier / cash purchase</option>
+            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </div>
         {locations.length > 0 && (
           <div><span className="label">Deliver to</span>
             <select className="input" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
@@ -1008,11 +1452,12 @@ function CreatePOModal({ products, locations, toasts, onClose, onSaved }: { prod
   );
 }
 
-function ViewPOModal({ order, items, products, locations, toasts, onClose, onSaved }: { order: PurchaseOrder; items: PurchaseOrderItem[]; products: InventoryRow[]; locations: InventoryLocation[]; toasts: Toasts; onClose: () => void; onSaved: () => void }) {
+function ViewPOModal({ order, items, products, locations, suppliers, toasts, onClose, onSaved }: { order: PurchaseOrder; items: PurchaseOrderItem[]; products: InventoryRow[]; locations: InventoryLocation[]; suppliers: LocalSupplier[]; toasts: Toasts; onClose: () => void; onSaved: () => void }) {
   const [receiving, setReceiving] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const nameMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const loc = locations.find((l) => l.id === order.location_id);
+  const supplier = suppliers.find((s) => s.id === order.supplier_id);
 
   const allReceived = items.length > 0 && items.every((it) => (it.quantity_received + (receiving[it.id] ?? 0)) >= it.quantity_ordered);
 
@@ -1038,6 +1483,7 @@ function ViewPOModal({ order, items, products, locations, toasts, onClose, onSav
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <span className={`chip ${STATUS_CLASSES[order.status]}`}>{STATUS_LABELS[order.status]}</span>
+          {supplier && <span className="text-xs text-ink-600">Supplier: {supplier.name}</span>}
           {loc && <span className="text-xs text-ink-500">Deliver to: {loc.name}</span>}
           <span className="ml-auto text-lg font-bold text-ink-900">{formatMoney(order.total)}</span>
         </div>

@@ -12,6 +12,7 @@ import { db } from "../db";
 
 const FORMAT = "lusaka-pos-backup";
 const VERSION = 1;
+const LAST_BACKUP_KEY = "last_backup_at";
 
 /** Device-specific meta keys are never restored: another till's receipt
  * counter would collide with this one. The counter re-seeds from invoices. */
@@ -45,6 +46,33 @@ export async function buildBackup(): Promise<BackupFile> {
     exportedAt: new Date().toISOString(),
     tables,
   };
+}
+
+/** Remember when a backup was last written so the app can nag before data is at risk. */
+export async function recordBackup(at = new Date().toISOString()): Promise<void> {
+  try {
+    await db.meta.put({ key: LAST_BACKUP_KEY, value: at });
+  } catch {
+    /* non-fatal: a failed timestamp must not fail the backup itself */
+  }
+}
+
+export async function lastBackupAt(): Promise<string | null> {
+  try {
+    const row = await db.meta.get(LAST_BACKUP_KEY);
+    return typeof row?.value === "string" ? row.value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whole days since the last backup, or null if this device has never backed up. */
+export async function daysSinceBackup(): Promise<number | null> {
+  const at = await lastBackupAt();
+  if (!at) return null;
+  const time = new Date(at).getTime();
+  if (!Number.isFinite(time)) return null;
+  return Math.max(0, Math.floor((Date.now() - time) / 86_400_000));
 }
 
 export function summarizeBackup(backup: BackupFile): BackupSummary {

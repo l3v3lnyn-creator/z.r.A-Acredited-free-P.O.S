@@ -19,6 +19,15 @@ const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const log = require("electron-log/main");
 
+// Auto-update is optional at runtime: a build without the module (or a dev
+// checkout) still starts normally.
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require("electron-updater"));
+} catch (err) {
+  log.warn("electron-updater is not available:", err && err.message);
+}
+
 const APP_SCHEME = "app";
 const APP_HOST = "pos";
 const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
@@ -757,6 +766,56 @@ function registerIpc() {
 }
 
 // ---------------------------------------------------------------------------
+// Auto-update
+// ---------------------------------------------------------------------------
+
+function setupAutoUpdate() {
+  if (!autoUpdater) return;
+  if (!app.isPackaged) {
+    log.info("Auto-update skipped in development");
+    return;
+  }
+  if (process.env.LUSAKA_DISABLE_UPDATES === "1") {
+    log.info("Auto-update disabled by LUSAKA_DISABLE_UPDATES=1");
+    return;
+  }
+
+  autoUpdater.logger = log;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("checking-for-update", () => log.info("Checking for updates"));
+  autoUpdater.on("update-available", (info) => log.info(`Update available: ${info.version}`));
+  autoUpdater.on("update-not-available", () => log.info("No update available"));
+  autoUpdater.on("error", (err) => log.warn("Update check failed:", err && err.message));
+  autoUpdater.on("update-downloaded", async (info) => {
+    log.info(`Update ${info.version} downloaded`);
+    const options = {
+      type: "info",
+      buttons: ["Restart and install", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Lusaka POS update ready",
+      message: `Version ${info.version} is ready to install.`,
+      detail: "The till will restart. Save any open sale first.",
+    };
+    try {
+      const result = mainWindow
+        ? await dialog.showMessageBox(mainWindow, options)
+        : await dialog.showMessageBox(options);
+      if (result.response === 0) autoUpdater.quitAndInstall();
+    } catch (err) {
+      log.warn("Could not prompt for update:", err && err.message);
+    }
+  });
+
+  // Delay the first check so it never slows down opening the till.
+  setTimeout(() => {
+    autoUpdater.checkForUpdates().catch((err) => log.warn("Update check failed:", err && err.message));
+  }, 12_000);
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -784,6 +843,7 @@ if (!gotLock) {
     registerIpc();
     Menu.setApplicationMenu(null);
     createWindow();
+    setupAutoUpdate();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

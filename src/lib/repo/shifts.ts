@@ -2,6 +2,7 @@ import { db, newId, type LocalShiftClosure } from "../db";
 import { getDeviceId } from "../device";
 import { enqueueOp, makeOp } from "../sync/queue";
 import { noteLocalWrite } from "../sync/engine";
+import { logAudit } from "../audit";
 
 /**
  * Close a shift on this till.
@@ -50,6 +51,19 @@ export async function closeShift(
     }),
   );
   void noteLocalWrite(storeId);
+  await logAudit({
+    storeId,
+    action: "shift.close",
+    entity: "shift_closure",
+    entityId: row.id,
+    summary: `Closed shift ${row.shift_date} · variance ${row.variance.toFixed(2)}`,
+    details: {
+      counted: row.counted_cash,
+      expected: row.expected_cash,
+      variance: row.variance,
+      note: row.note,
+    },
+  });
   return row;
 }
 

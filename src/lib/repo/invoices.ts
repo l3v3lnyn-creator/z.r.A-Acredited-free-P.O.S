@@ -5,6 +5,7 @@ import { makeOp, enqueueOps } from "../sync/queue";
 import { postSaleJournal, postRefundJournal, postJournal, ensureChartOfAccounts, listAccounts } from "../accounting";
 import { lineTax, lineTaxable } from "../money";
 import type { InvoiceLine, SalePayment, SalePaymentMethod, VatCategory } from "../types";
+import { logAudit } from "../audit";
 
 export interface SaleLine {
   productId: string;
@@ -277,6 +278,25 @@ export async function createSale(input: CreateSaleInput): Promise<CreateSaleResu
 
   void noteLocalWrite(storeId);
 
+  const discounted = input.lines.filter((line) => (line.discountPercent ?? 0) > 0.0001);
+  if (discounted.length > 0) {
+    await logAudit({
+      storeId,
+      action: "sale.discount",
+      entity: "invoice",
+      entityId: invoiceId,
+      summary: `Sale ${localReceiptNo ?? localid.slice(0, 8)} discounted on ${discounted.length} line(s)`,
+      details: {
+        gross,
+        lines: discounted.map((line) => ({
+          product: line.name,
+          discountPercent: line.discountPercent,
+          unitPrice: line.unitPrice,
+        })),
+      },
+    });
+  }
+
   return { invoice, localReceiptNo, offline, balanceDue };
 }
 
@@ -519,6 +539,15 @@ export async function createRefund(input: CreateRefundInput): Promise<CreateRefu
 
   void noteLocalWrite(storeId);
 
+  await logAudit({
+    storeId,
+    action: "sale.refund",
+    entity: "invoice",
+    entityId: invoice.id,
+    summary: `Refund ${localReceiptNo ?? invoice.localid.slice(0, 8)} · ${input.reason}`,
+    details: { gross, tax, paymentMethod: input.refundMethod, items: resolved.length },
+  });
+
   return { invoice, localReceiptNo };
 }
 
@@ -616,6 +645,15 @@ export async function markInvoicePaid(
   }
 
   void noteLocalWrite(storeId);
+
+  await logAudit({
+    storeId,
+    action: "sale.payment",
+    entity: "invoice",
+    entityId: invoice.id,
+    summary: `Payment ${invoice.localid.slice(0, 8)} · ${amount.toFixed(2)} via ${method}`,
+    details: { amount, method, remaining },
+  });
 }
 
 export async function deleteInvoice(storeId: string, invoiceId: string): Promise<void> {
@@ -640,6 +678,15 @@ export async function deleteInvoice(storeId: string, invoiceId: string): Promise
       updated_at: now,
     });
     await enqueueOps([op]);
+  });
+
+  await logAudit({
+    storeId,
+    action: "sale.void",
+    entity: "invoice",
+    entityId: invoiceId,
+    summary: `Voided sale ${invoice.localid.slice(0, 8)} (${Number(invoice.tot_amt ?? 0).toFixed(2)})`,
+    details: { total: invoice.tot_amt, receipt: invoice.local_receipt_no ?? null },
   });
 
   void noteLocalWrite(storeId);

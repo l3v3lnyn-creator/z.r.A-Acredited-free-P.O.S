@@ -31,6 +31,8 @@ import {
   type RolePermissions,
 } from "../lib/permissions";
 import type { InventoryLocation } from "../lib/types";
+import { logAudit } from "../lib/audit";
+import { getActiveStoreId } from "../lib/activeStore";
 
 type UserRow = StoreUser;
 
@@ -321,6 +323,14 @@ function AddUserModal({ storeId, locations, onClose, onDone, toasts }: { storeId
       };
       const created = await createStoreUser({ storeId, email, password, fullName, role });
       await saveUserLocationAccess(storeId, created.id, access);
+      await logAudit({
+        storeId,
+        action: "user.create",
+        entity: "store_user",
+        entityId: created.id,
+        summary: `Added ${fullName || email} as ${role}`,
+        details: { email, role },
+      });
       toasts.success("User created");
       onDone();
       onClose();
@@ -334,6 +344,14 @@ function AddUserModal({ storeId, locations, onClose, onDone, toasts }: { storeId
           await saveUserLocationAccess(storeId, userId, {
             allLocations: role === "admin" || role === "manager" ? true : allLocations,
             locationIds: allLocations ? [] : selectedLocations,
+          });
+          await logAudit({
+            storeId,
+            action: "user.create",
+            entity: "store_user",
+            entityId: userId,
+            summary: `Added existing account ${email} as ${role}`,
+            details: { email, role },
           });
           toasts.success("Existing account added to this store");
           onDone();
@@ -410,6 +428,15 @@ function EditUserModal({ storeId, user, locations, access, onClose, onDone, toas
       await saveUserLocationAccess(storeId, user.id, {
         allLocations: finalAll,
         locationIds: finalAll ? [] : selectedLocations,
+      });
+
+      await logAudit({
+        storeId,
+        action: "user.update",
+        entity: "store_user",
+        entityId: user.id,
+        summary: `Edited ${fullName || user.email} · role ${role}${isActive ? "" : " · inactive"}`,
+        details: { email: user.email, role, isActive },
       });
 
       if (updateError) {
@@ -512,6 +539,14 @@ function RolePermissionsModal({ storeId, onClose, toasts }: { storeId: string; o
     setBusy(true);
     try {
       await saveRolePermissions(storeId, role, draft);
+      await logAudit({
+        storeId,
+        action: "user.permissions",
+        entity: "role_permissions",
+        entityId: `${storeId}:${role}`,
+        summary: `Updated ${ROLE_LABELS[role]} permissions`,
+        details: { role, functions: Object.keys(draft).length },
+      });
       toasts.success(`${ROLE_LABELS[role]} permissions saved`);
       onClose();
     } catch (err) {
@@ -625,6 +660,17 @@ function ResetPasswordModal({ user, onClose, toasts }: { user: UserRow; onClose:
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? "Failed to reset password");
+      const storeId = getActiveStoreId();
+      if (storeId) {
+        await logAudit({
+          storeId,
+          action: "user.password_reset",
+          entity: "store_user",
+          entityId: user.id,
+          summary: `Reset password for ${user.full_name || user.email}`,
+          details: { email: user.email },
+        });
+      }
       toasts.success("Password reset");
       onClose();
     } catch (err) {

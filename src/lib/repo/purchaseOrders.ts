@@ -4,6 +4,8 @@ import { supabase } from "../supabase";
 import { enqueueOp, makeOp } from "../sync/queue";
 import { noteLocalWrite } from "../sync/engine";
 import { adjustStock } from "./catalog";
+import { postPurchaseReceiptJournal } from "../accounting";
+import { logAudit } from "../audit";
 import type { PurchaseOrder, PurchaseOrderItem, PurchaseOrderStatus } from "../types";
 
 /**
@@ -86,6 +88,7 @@ export async function queuePurchaseOrderCreate(
   storeId: string,
   input: {
     poNumber: string;
+    supplierId?: string | null;
     locationId: string | null;
     notes: string | null;
     total: number;
@@ -97,7 +100,7 @@ export async function queuePurchaseOrderCreate(
     id: newId(),
     store_id: storeId,
     po_number: input.poNumber,
-    supplier_id: null,
+    supplier_id: input.supplierId ?? null,
     location_id: input.locationId,
     status: "draft",
     total: input.total,
@@ -113,7 +116,9 @@ export async function queuePurchaseOrderCreate(
     entity: "purchase_order",
     entityId: order.id,
     op: "insert",
-    payload: { ...order } as unknown as Record<string, unknown>,
+    // Supplier ids are local to this till until the supplier directory syncs,
+    // so the server row carries no supplier instead of failing a foreign key.
+    payload: { ...order, supplier_id: null } as unknown as Record<string, unknown>,
   });
 
   // purchase_order_items has a unique (purchase_order_id, product_id) index, so
@@ -159,6 +164,16 @@ export async function queuePurchaseOrderCreate(
   });
 
   void noteLocalWrite(storeId);
+
+  await logAudit({
+    storeId,
+    action: "purchase.create",
+    entity: "purchase_order",
+    entityId: order.id,
+    summary: `Created ${order.po_number} · ${items.length} line(s) · ${input.total.toFixed(2)}`,
+    details: { supplierId: order.supplier_id, lines: items.length, total: input.total },
+  });
+
   return order;
 }
 
@@ -175,10 +190,12 @@ export async function queuePurchaseOrderReceive(
 ): Promise<void> {
   const now = new Date().toISOString();
   const deviceId = getDeviceId();
+  let receivedValue = 0;
 
   for (const item of items) {
     const recv = Number(receiving[item.id] ?? 0);
     if (!Number.isFinite(recv) || recv <= 0) continue;
+    receivedValue += recv * Number(item.unit_cost ?? 0);
 
     const nextItem: LocalPurchaseOrderItem = {
       ...(item as LocalPurchaseOrderItem),
@@ -237,4 +254,30 @@ export async function queuePurchaseOrderReceive(
   );
 
   void noteLocalWrite(storeId);
+
+  const supplier = order.supplier_id ? await db.suppliers.get(order.supplier_id) : undefined;
+
+  if (receivedValue > 0) {
+    await postPurchaseReceiptJournal(storeId, {
+      receiptId: newId(),
+      date: now.slice(0, 10),
+      amount: receivedValue,
+      supplierName: supplier?.name ?? null,
+      poNumber: order.po_number,
+    });
+  }
+
+  await logAudit({
+    storeId,
+    action: "purchase.receive",
+    entity: "purchase_order",
+    entityId: order.id,
+    summary: `Received stock on ${order.po_number} · ${receivedValue.toFixed(2)}${supplier ? ` from ${supplier.name}` : ""}`,
+    details: {
+      receivedValue,
+      supplierId: order.supplier_id,
+      status,
+      receiving,
+    },
+  });
 }

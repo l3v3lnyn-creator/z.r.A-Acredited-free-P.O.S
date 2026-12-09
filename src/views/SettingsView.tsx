@@ -21,7 +21,8 @@ import { buildDiagnosticsReport } from "../lib/diagnostics";
 import { queueListDelete, queueListSave, refreshListRows } from "../lib/repo/lists";
 import { queueLocationSave } from "../lib/repo/catalog";
 import { listOpenConflicts, resolveKeepLocal, resolveUseServer } from "../lib/repo/conflicts";
-import { buildBackup, parseBackup, restoreBackup, summarizeBackup, type BackupFile, type BackupSummary } from "../lib/repo/backup";
+import { buildBackup, parseBackup, restoreBackup, summarizeBackup, recordBackup, type BackupFile, type BackupSummary } from "../lib/repo/backup";
+import { logAudit } from "../lib/audit";
 import { newId } from "../lib/db";
 import type { ConflictRow } from "../lib/db";
 import { BUILT_IN_ENVS, useBusinessMode } from "../hooks/useBusinessMode";
@@ -223,10 +224,13 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     try {
       const backup = await buildBackup();
       const text = JSON.stringify(backup);
+      let saved = false;
       if (window.pos?.saveBackup) {
         const result = await window.pos.saveBackup(text);
-        if (result.ok) toasts.success(result.path ? `Backup saved to ${result.path}` : "Backup saved");
-        else if (!result.canceled) toasts.error(result.message ?? "Could not save the backup");
+        if (result.ok) {
+          saved = true;
+          toasts.success(result.path ? `Backup saved to ${result.path}` : "Backup saved");
+        } else if (!result.canceled) toasts.error(result.message ?? "Could not save the backup");
       } else {
         const blob = new Blob([text], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -235,7 +239,16 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
         anchor.download = `lusaka-pos-backup-${backup.exportedAt.replace(/[:.]/g, "-")}.json`;
         anchor.click();
         URL.revokeObjectURL(url);
+        saved = true;
         toasts.success("Backup downloaded");
+      }
+      if (saved) {
+        await recordBackup(backup.exportedAt);
+        await logAudit({
+          action: "backup.export",
+          entity: "backup",
+          summary: `Saved backup from ${backup.exportedAt}`,
+        });
       }
     } catch (err) {
       toasts.error(err instanceof Error ? err.message : "Could not build the backup");
@@ -279,6 +292,12 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     setBackupBusy("restore");
     try {
       await restoreBackup(restoreCandidate.file);
+      await logAudit({
+        action: "backup.restore",
+        entity: "backup",
+        summary: `Restored backup from ${restoreCandidate.file.exportedAt}`,
+        details: { ...restoreCandidate.summary },
+      });
       setRestoreCandidate(null);
       toasts.success("Backup restored. Reloading…");
       window.setTimeout(() => window.location.reload(), 900);

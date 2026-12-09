@@ -5,6 +5,7 @@ import { noteLocalWrite } from "../sync/engine";
 import { makeOp, enqueueOp } from "../sync/queue";
 import type { MenuCategory, MenuItem, RestaurantTable, ZraProduct } from "../types";
 import type { AdjustmentReasonCode } from "../types";
+import { logAudit } from "../audit";
 
 function mergeStock(products: LocalProduct[], levels: { product_id: string; quantity: number }[]): ZraProduct[] {
   const byProduct = new Map<string, number>();
@@ -376,6 +377,22 @@ export async function adjustStock(storeId: string, input: StockAdjustmentInput):
     }),
   );
   void noteLocalWrite(storeId);
+
+  await logAudit({
+    storeId,
+    action: "stock.adjust",
+    entity: "product",
+    entityId: input.productId,
+    summary: `Stock ${delta > 0 ? "+" : ""}${delta} · ${input.reason}`,
+    details: {
+      productId: input.productId,
+      locationId: input.locationId,
+      delta,
+      resulting,
+      notes: input.notes ?? null,
+      reference: input.reference ?? null,
+    },
+  });
 
   return resulting;
 }

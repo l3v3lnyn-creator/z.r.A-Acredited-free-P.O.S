@@ -406,6 +406,80 @@ export interface TombstoneRow {
   deleted_at: string;
 }
 
+/** Actions worth attributing to a person on a shared till. */
+export type AuditAction =
+  | "sale.void"
+  | "sale.refund"
+  | "sale.payment"
+  | "sale.discount"
+  | "stock.adjust"
+  | "stock.take"
+  | "shift.close"
+  | "purchase.create"
+  | "purchase.receive"
+  | "supplier.create"
+  | "supplier.update"
+  | "supplier.delete"
+  | "user.create"
+  | "user.update"
+  | "user.password_reset"
+  | "user.permissions"
+  | "backup.export"
+  | "backup.restore";
+
+export interface LocalAuditEvent {
+  id: string;
+  store_id: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_role: string | null;
+  action: AuditAction;
+  entity: string;
+  entity_id: string | null;
+  summary: string;
+  details: string | null;
+  created_at: string;
+}
+
+export interface LocalSupplier {
+  id: string;
+  store_id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  notes: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type StockTakeStatus = "open" | "posted";
+
+export interface LocalStockTake {
+  id: string;
+  store_id: string;
+  location_id: string | null;
+  reference: string;
+  status: StockTakeStatus;
+  note: string | null;
+  started_at: string;
+  posted_at: string | null;
+  updated_at: string;
+}
+
+export interface LocalStockTakeLine {
+  id: string;
+  store_id: string;
+  stock_take_id: string;
+  product_id: string;
+  product_name: string;
+  system_qty: number;
+  counted_qty: number | null;
+  variance: number;
+  updated_at: string;
+}
+
 // NOTE: Dexie reserves the property name `tables`, so the restaurant-table
 // store is exposed as `restaurant_tables` (IndexedDB store name "rtables").
 export class PosDatabase extends Dexie {
@@ -442,6 +516,10 @@ export class PosDatabase extends Dexie {
   payroll_runs!: Table<LocalPayrollRun, string>;
   held_carts!: Table<HeldCart, string>;
   shift_closures!: Table<LocalShiftClosure, string>;
+  audit_events!: Table<LocalAuditEvent, string>;
+  suppliers!: Table<LocalSupplier, string>;
+  stock_takes!: Table<LocalStockTake, string>;
+  stock_take_lines!: Table<LocalStockTakeLine, string>;
 
   constructor() {
     super("lusaka-pos");
@@ -512,6 +590,19 @@ export class PosDatabase extends Dexie {
     // Drawer counts, kept so a shift can be closed with no network.
     this.version(12).stores({
       shift_closures: "id, store_id, shift_date, [store_id+shift_date]",
+    });
+    // A local, attributable record of sensitive actions on a shared till.
+    this.version(13).stores({
+      audit_events: "id, store_id, created_at, action, entity, [store_id+created_at]",
+    });
+    // Supplier directory kept on the till so POs work with no network.
+    this.version(14).stores({
+      suppliers: "id, store_id, name, is_active, [store_id+name]",
+    });
+    // Counted stock sessions and their variance lines.
+    this.version(15).stores({
+      stock_takes: "id, store_id, location_id, status, started_at, [store_id+started_at]",
+      stock_take_lines: "id, store_id, stock_take_id, product_id, [stock_take_id+product_id]",
     });
   }
 }
