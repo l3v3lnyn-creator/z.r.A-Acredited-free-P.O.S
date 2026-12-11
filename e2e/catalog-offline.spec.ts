@@ -16,7 +16,14 @@ const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
 const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
 const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE = "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt";
+const PAT_FILE =
+  process.env.E2E_PAT_FILE ??
+  [
+    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
+    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
+    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
+  ].find((candidate) => fs.existsSync(candidate)) ??
+  "";
 
 function managementToken(): string | null {
   try {
@@ -139,13 +146,8 @@ test.describe("offline products", () => {
 test.describe("offline menu items", () => {
   const plu = `E2E-MNU-${Date.now()}`;
   const name = `E2E Offline Dish ${plu.slice(-5)}`;
-  let originalMode: string | null = null;
 
   test.beforeAll(async () => {
-    const rows = (await managementQuery(
-      `select business_mode from public.other_settings where store_id = '${STORE_ID}' limit 1;`,
-    )) as Array<{ business_mode: string | null }> | null;
-    originalMode = rows?.[0]?.business_mode ?? null;
     await setBusinessMode("hospitality");
   });
 
@@ -156,7 +158,9 @@ test.describe("offline menu items", () => {
         delete from public.menu_categories where name = 'E2E Offline Category';
       `);
     } finally {
-      if (originalMode) await setBusinessMode(originalMode);
+      // The shared test store defaults to retail; always put it back, even if
+      // this spec started from a store another run left in hospitality.
+      await setBusinessMode("retail");
     }
   });
 

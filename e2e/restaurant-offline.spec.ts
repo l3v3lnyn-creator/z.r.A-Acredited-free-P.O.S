@@ -16,7 +16,14 @@ const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
 const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
 const PROJECT_REF = "xphsiaksleeqvnaysmsv";
 const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
-const PAT_FILE = "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt";
+const PAT_FILE =
+  process.env.E2E_PAT_FILE ??
+  [
+    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
+    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
+    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
+  ].find((candidate) => fs.existsSync(candidate)) ??
+  "";
 
 function managementToken(): string | null {
   try {
@@ -53,15 +60,10 @@ async function signIn(page: Page): Promise<void> {
 
 test.describe("hospitality offline flow", () => {
   const createdOrderNumbers: string[] = [];
-  let originalMode: string | null = null;
 
   test.beforeAll(async () => {
     // The shared test store defaults to retail. Switch it to hospitality for
-    // the duration of the run and restore whatever was there afterwards.
-    const rows = (await managementQuery(
-      `select business_mode from public.other_settings where store_id = '${STORE_ID}' limit 1;`,
-    )) as Array<{ business_mode: string | null }> | null;
-    originalMode = rows?.[0]?.business_mode ?? null;
+    // the duration of the run and put it back afterwards.
     await managementQuery(
       `update public.other_settings set business_mode = 'hospitality' where store_id = '${STORE_ID}';`,
     );
@@ -86,11 +88,11 @@ test.describe("hospitality offline flow", () => {
       }
     } finally {
       // Always put the store's environment back, even if cleanup failed.
-      if (originalMode) {
-        await managementQuery(
-          `update public.other_settings set business_mode = '${originalMode.replace(/'/g, "''")}' where store_id = '${STORE_ID}';`,
-        );
-      }
+      // Retail is the shared test store's baseline, so never inherit a mode
+      // another interrupted run left behind.
+      await managementQuery(
+        `update public.other_settings set business_mode = 'retail' where store_id = '${STORE_ID}';`,
+      );
     }
   });
 
