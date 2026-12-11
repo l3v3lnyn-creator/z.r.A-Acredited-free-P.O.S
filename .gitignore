@@ -26,6 +26,9 @@ release
 *.tsbuildinfo
 build.log
 
+# Local installer copies kept for offline reinstalls
+installer/
+
 # Playwright output
 test-results
 playwright-report
