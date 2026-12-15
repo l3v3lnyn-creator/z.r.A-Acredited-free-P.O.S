@@ -12,7 +12,7 @@ outside this repository at `C:\Users\CHOLAR\Projects\lusaka-pos-android`
 | Package | `com.lusakapos.app` |
 | Version | 1.2 (versionCode 3) |
 | Size | 11.8 MB |
-| SHA-256 | `4AD487D921CFDC22D871E4F16923BBA070B19DC1BA4B39A5EED9E32968472A24` |
+| SHA-256 | `9ECF82BDF0F233A5E1E506916E92616A9F8025ECAAF40955E34885C2A667CEEC` |
 | Android | 7.0+ (minSdk 24), targetSdk 36 |
 | Web bundle | current `src/` build (`assets/public/assets/index-a7gipyI8.js`) |
 
