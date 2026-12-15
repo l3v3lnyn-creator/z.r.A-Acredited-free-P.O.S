@@ -8,13 +8,13 @@ outside this repository at `C:\Users\CHOLAR\Projects\lusaka-pos-android`
 
 | Item | Value |
 |---|---|
-| File | `installer/LusakaPOS-1.2.apk` |
+| File | `installer/LusakaPOS-1.3.apk` |
 | Package | `com.lusakapos.app` |
-| Version | 1.2 (versionCode 3) |
-| Size | 11.8 MB |
-| SHA-256 | `9ECF82BDF0F233A5E1E506916E92616A9F8025ECAAF40955E34885C2A667CEEC` |
+| Version | 1.3 (versionCode 4) |
+| Size | 13.2 MB |
+| SHA-256 | `5140575F91B6A5E8148EA214D451BCEFE5D26373119E766C7A80FEE1ED3F2CE9` |
 | Android | 7.0+ (minSdk 24), targetSdk 36 |
-| Web bundle | current `src/` build (`assets/public/assets/index-a7gipyI8.js`) |
+| Web bundle | current `src/` build, includes the 42 bundled product photos |
 
 The web app is compiled into the APK, so it starts and runs fully offline;
 only Supabase sync calls need connectivity.
@@ -33,12 +33,13 @@ The password is **not** in this repository; it is recorded in
 ### Upgrade warning
 
 The v1.1 APK was signed with an older keystore whose password was lost, so
-v1.2 cannot install over it. Uninstall the old app first — that deletes its
-local data (export a backup from inside the app before uninstalling).
+v1.2+ cannot install over it. Uninstall the old v1.1 app first — that deletes
+its local data (export a backup from inside the app before uninstalling).
+v1.3 is signed with the same key as v1.2 and upgrades it in place.
 
 ## Install
 
-1. Copy `LusakaPOS-1.2.apk` to the device.
+1. Copy `LusakaPOS-1.3.apk` to the device.
 2. Open it and allow "Install unknown apps" for the file manager.
 3. Tap Install.
 
