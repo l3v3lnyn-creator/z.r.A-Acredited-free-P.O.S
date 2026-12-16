@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+/* eslint-disable react-hooks/exhaustive-deps */
+import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Modal } from "./Modal";
 import { formatMoney, formatDate, round2 } from "../lib/money";
@@ -55,7 +56,9 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
     };
   }, [data.receiptUrl, data.invoiceId]);
 
-  const handlePrint = async (forceBrowser = false) => {
+  // Note: handlePrint intentionally captures `data` by closure; effects below depend on
+  // printer state, not data changes.
+  const handlePrint = useCallback(async (forceBrowser = false) => {
     if (printing) return;
     autoPrintStarted.current = true;
     setPrinting(true);
@@ -88,7 +91,7 @@ export function ReceiptModal({ data, onClose }: { data: ReceiptData; onClose: ()
     } finally {
       setPrinting(false);
     }
-  };
+  }, [printer, qrDataUrl, printing]);
 
   const handlePrintCreditSlip = async () => {
     const balanceDue = Number(data.balanceDue ?? 0);

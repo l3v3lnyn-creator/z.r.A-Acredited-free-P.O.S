@@ -28,6 +28,7 @@ const STATUS_CARD_STYLES: Record<TableStatus, string> = {
 interface TableOrderInfo { orderNumber: string; total: number; status: string; createdAt: string; }
 
 export function TablesView({ toasts }: { toasts: Toasts }) {
+  const { error: toastError } = toasts;
   const { locationId } = useActiveLocation();
   const { isHospitality } = useBusinessMode();
   const spaceLabel = isHospitality ? "space" : "table";
@@ -66,10 +67,10 @@ export function TablesView({ toasts }: { toasts: Toasts }) {
       }
       setTableOrders(map);
     } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not load the floor plan");
+      toastError(err instanceof Error ? err.message : "Could not load the floor plan");
     }
     setLoading(false);
-  }, [locationId, toasts.error]);
+  }, [locationId, toastError]);
 
   useEffect(() => { load(); }, [load]);
 

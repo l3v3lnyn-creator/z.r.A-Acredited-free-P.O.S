@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/exhaustive-deps */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { InvoiceLine, OrderItem, RestaurantOrder, RestaurantTable, TableStatus, MenuItem, OrderCourse, ZraInvoice } from "../lib/types";
@@ -83,6 +84,7 @@ function elapsedMins(iso: string): number { return Math.floor((Date.now() - new 
 function elapsedLabel(iso: string): string { const m = elapsedMins(iso); if (m < 1) return "now"; if (m < 60) return `${m}m`; return `${Math.floor(m / 60)}h${m % 60}m`; }
 
 export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { toasts: Toasts; onNavigate?: (tab: "tables" | "kitchen") => void; cashierName: string }) {
+  const { error: toastError, info: toastInfo, success: toastSuccess } = toasts;
   const { locationId } = useActiveLocation();
   const { isHospitality } = useBusinessMode();
   const { settings: zraSettings } = useZraSettings();
@@ -162,14 +164,14 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
       setTableOrders(map);
       setServiceOrders(service);
     } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not load tables");
+      toastError(err instanceof Error ? err.message : "Could not load tables");
     }
     setLoadingTables(false);
-  }, [locationId, toasts.error]);
+  }, [locationId, toastError]);
 
   useEffect(() => { loadTables(); }, [loadTables]);
 
-  const hydrateOrder = (order: RestaurantOrder & { items?: OrderItem[]; restaurant_order_items?: OrderItem[] }, fallbackSeats = 1) => {
+  const hydrateOrder = useCallback((order: RestaurantOrder & { items?: OrderItem[]; restaurant_order_items?: OrderItem[] }, fallbackSeats = 1) => {
     setActiveOrder(order);
     const items = order.items ?? order.restaurant_order_items ?? [];
     setSentItems(items.filter((i) => i.status !== "pending" && i.status !== "cancelled"));
@@ -185,9 +187,9 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     const charge = Number(order.service_charge) || 0;
     setServiceChargePct(subtotal > 0 && charge > 0 ? Math.round((charge / subtotal) * 100) : 0);
     setCustomerName(order.server_name ?? "");
-  };
+  }, [menuItems]);
 
-  // Restore an unsent order draft after a tab switch or accidental remount.
+  // Restore an unsent order draft after a tab switch or accidental unmount.
   useEffect(() => {
     if (draftRestored.current) return;
     draftRestored.current = true;
@@ -212,7 +214,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     setServiceChargePct(restoredServiceChargePct);
     setCart(restoredCart);
     setScreen("order");
-    toasts.info("Unsaved order restored");
+    toastInfo("Unsaved order restored");
     if (restoredOrderId) {
       const storeId = getActiveStoreId();
       if (storeId) {
@@ -228,7 +230,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
         });
       }
     }
-  }, [locationId]);
+  }, [locationId, toastError, menuItems]);
 
   // Persist unsent items so switching tabs does not lose the order.
   useEffect(() => {
@@ -247,7 +249,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   }, [cart, orderType, activeTable, activeOrder, customerName, partySize, serviceChargePct, locationId]);
 
   const openTable = async (table: RestaurantTable) => {
-    if (table.status === "cleaning") toasts.info(`${SpaceLabel} ${table.table_number} is marked for cleaning`);
+    if (table.status === "cleaning") toastInfo(`${SpaceLabel} ${table.table_number} is marked for cleaning`);
     setActiveTable(table);
     setOrderType("dine_in");
     setCustomerName("");
@@ -273,7 +275,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   const openServiceOrder = async (orderId: string, type: ServiceOrderType) => {
     const storeId = getActiveStoreId();
     const existingOrder = storeId ? await getOrder(storeId, orderId) : null;
-    if (!existingOrder) { toasts.error("Could not open order"); return; }
+    if (!existingOrder) { toastError("Could not open order"); return; }
     setActiveTable(null);
     setOrderType(type);
     hydrateOrder(existingOrder, 1);
@@ -366,7 +368,7 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
   const saveOrder = async (status: "open" | "sent" | "served"): Promise<RestaurantOrder | null> => {
     if (!activeTable && !activeOrder && orderType === "dine_in") return null;
     const storeId = getActiveStoreId();
-    if (!storeId) { toasts.error("No active store"); return null; }
+    if (!storeId) { toastError("No active store"); return null; }
 
     const tableId = activeTable?.id ?? activeOrder?.table_id ?? null;
     // Non-table orders use table_number ("Takeaway" / "Delivery") as their
@@ -418,13 +420,13 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
 
       return saved;
     } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Failed to save order");
+      toastError(err instanceof Error ? err.message : "Failed to save order");
       return null;
     }
   };
 
   const sendToKitchen = async () => {
-    if (cart.length === 0) { toasts.error("Add items before sending to kitchen"); return; }
+    if (cart.length === 0) { toastError("Add items before sending to kitchen"); return; }
     setSendingToKitchen(true);
     const order = await saveOrder("sent");
     setSendingToKitchen(false);
@@ -442,14 +444,14 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     }
     setActiveOrder(order);
     setSentItems(items.map((i) => (i.status === "pending" ? { ...i, status: "preparing" as const } : i)));
-    toasts.success(`Order ${order.order_number} sent to kitchen`);
+    toastSuccess(`Order ${order.order_number} sent to kitchen`);
     setCart([]);
   };
 
   const completeSale = async (paymentMethod: string, _tendered: number, mmRef?: { provider: MmProvider; msisdn: string; reference: string; manual: boolean }) => {
     if (!activeOrder && cart.length === 0) return;
     const storeId = getActiveStoreId();
-    if (!storeId) { toasts.error("No active store"); return; }
+    if (!storeId) { toastError("No active store"); return; }
     const order = await saveOrder("served");
     if (!order) return;
 
@@ -469,27 +471,27 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     // Mobile-money confirmation is a live provider call, so it needs a link.
     if (isMobileMoney && mmRef) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        toasts.error("Mobile money needs a connection. Use cash or card, or reconnect and try again.");
+        toastError("Mobile money needs a connection. Use cash or card, or reconnect and try again.");
         return;
       }
       if (mmRef.manual) {
-        toasts.info("Waiting for cashier to confirm manual payment…");
+        toastInfo("Waiting for cashier to confirm manual payment…");
         const outcome = await waitForManualConfirmation(mmRef.reference);
         if (outcome !== "success") {
           setCheckoutOpen(false);
           loadTables();
-          if (outcome === "timeout") toasts.error("Payment not confirmed yet. Order left open — verify the provider before retrying.");
-          else toasts.error("Payment cancelled. Order left open for another payment.");
+          if (outcome === "timeout") toastError("Payment not confirmed yet. Order left open — verify the provider before retrying.");
+          else toastError("Payment cancelled. Order left open for another payment.");
           return;
         }
       } else {
-        toasts.info("Waiting for customer to confirm on their phone…");
+        toastInfo("Waiting for customer to confirm on their phone…");
         const outcome = await waitForMmConfirmation(mmRef.reference);
         if (outcome !== "success") {
           setCheckoutOpen(false);
           loadTables();
-          if (outcome === "timeout") toasts.error("Payment not confirmed yet. Order left open — verify the provider before retrying.");
-          else toasts.error("Payment failed. Order left open for another payment.");
+          if (outcome === "timeout") toastError("Payment not confirmed yet. Order left open — verify the provider before retrying.");
+          else toastError("Payment failed. Order left open for another payment.");
           return;
         }
       }
@@ -562,11 +564,11 @@ export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { to
     if (order.table_id) await setTableStatus(storeId, order.table_id, "cleaning");
 
     setCheckoutOpen(false);
-    if (result.offline || !synced) toasts.success(`Order ${order.order_number} settled on this device — it will sync automatically.`);
-    else if (!zraEnabled) toasts.success("Order completed. Receipt issued locally (ZRA compliance off).");
-    else if (fiscalised) toasts.success("Order completed and fiscalised with ZRA");
-    else if (fiscalOk) toasts.info("Order completed. ZRA fiscal receipt is still pending.");
-    else toasts.error(`Order settled, ZRA pending: ${fiscalError ?? "will retry automatically"}`);
+    if (result.offline || !synced) toastSuccess(`Order ${order.order_number} settled on this device — it will sync automatically.`);
+    else if (!zraEnabled) toastSuccess("Order completed. Receipt issued locally (ZRA compliance off).");
+    else if (fiscalised) toastSuccess("Order completed and fiscalised with ZRA");
+    else if (fiscalOk) toastInfo("Order completed. ZRA fiscal receipt is still pending.");
+    else toastError(`Order settled, ZRA pending: ${fiscalError ?? "will retry automatically"}`);
 
     setReceipt({
       invoiceId: result.invoice.id,

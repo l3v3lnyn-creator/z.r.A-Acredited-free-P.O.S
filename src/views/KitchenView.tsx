@@ -34,6 +34,7 @@ function elapsedMins(iso: string): number { return Math.floor((Date.now() - new 
 function elapsedLabel(iso: string): string { const m = elapsedMins(iso); if (m < 1) return "just now"; if (m < 60) return `${m}m ago`; return `${Math.floor(m / 60)}h ${m % 60}m ago`; }
 
 export function KitchenView({ toasts }: { toasts: Toasts }) {
+  const { error: toastError } = toasts;
   const { locationId } = useActiveLocation();
   const { isHospitality } = useBusinessMode();
   const venueLabel = isHospitality ? "Service" : "Kitchen";
@@ -67,10 +68,10 @@ export function KitchenView({ toasts }: { toasts: Toasts }) {
       });
       setTickets(sorted);
     } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Could not load tickets");
+      toastError(err instanceof Error ? err.message : "Could not load tickets");
     }
     if (showSpinner) setLoading(false);
-  }, [locationId, filter, toasts.error]);
+  }, [locationId, filter, toastError]);
 
   useEffect(() => { load(); const interval = setInterval(() => load(false), 5000); return () => clearInterval(interval); }, [load]);
 

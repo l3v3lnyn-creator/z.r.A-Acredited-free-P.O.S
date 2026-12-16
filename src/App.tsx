@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { ActiveLocationProvider, useActiveLocation } from "./hooks/useActiveLocation";
-import { BusinessModeProvider, useBusinessMode } from "./hooks/useBusinessMode";
-import { ThemeProvider } from "./hooks/useTheme";
+import { useActiveLocation } from "./hooks/useActiveLocation";
+import { ActiveLocationProvider } from "./hooks/ActiveLocationProvider";
+import { useBusinessMode } from "./hooks/useBusinessMode";
+import { BusinessModeProvider } from "./hooks/BusinessModeProvider";
+import { ThemeProvider } from "./hooks/ThemeProvider";
 import { RegisterView } from "./views/RegisterView";
 import { LoginScreen } from "./views/LoginScreen";
 import { OnboardingScreen } from "./views/OnboardingScreen";

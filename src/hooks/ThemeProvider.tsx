@@ -1,18 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useBusinessMode } from "./useBusinessMode";
-
-type ThemeName = "retail" | "restaurant" | "hospitality" | "pharmacy" | "mechanic" | "services";
-type Appearance = "light" | "dark";
-
-interface ThemeContextValue {
-  currentTheme: ThemeName;
-  appearance: Appearance;
-  toggleAppearance: () => void;
-  setAppearance: (a: Appearance) => void;
-  cssVars: Record<string, string>;
-}
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
+import { ThemeContext, type Appearance } from "./useTheme";
 
 const defaultCssVars: Record<string, string> = {
   "--env-primary": "#10b981",
@@ -135,10 +123,4 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       {children}
     </ThemeContext.Provider>
   );
-}
-
-export function useTheme() {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) throw new Error("useTheme must be used within ThemeProvider");
-  return ctx;
 }

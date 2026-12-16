@@ -71,6 +71,7 @@ export function UsersView({
   storeId: string;
   canManageRoles: boolean;
 }) {
+  const { error: toastError } = toasts;
   const [users, setUsers] = useState<UserRow[]>([]);
   const [locations, setLocations] = useState<InventoryLocation[]>([]);
   const [accessByUser, setAccessByUser] = useState<Map<string, UserLocationAccess>>(new Map());
@@ -102,11 +103,11 @@ export function UsersView({
         setAccessByUser(await readStoreLocationAccess(storeId));
       }
     } catch (err) {
-      toasts.error(err instanceof Error ? err.message : "Failed to load users");
+      toastError(err instanceof Error ? err.message : "Failed to load users");
     } finally {
       setLoading(false);
     }
-  }, [storeId, toasts.error]);
+  }, [storeId, toastError]);
 
   const locationLabel = (user: UserRow, access: UserLocationAccess | undefined) => {
     if (user.role === "admin" || user.role === "manager") return "All locations";

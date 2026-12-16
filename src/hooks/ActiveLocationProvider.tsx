@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { InventoryLocation } from "../lib/types";
 import {
   hasFullLocationAccess,
@@ -7,20 +7,7 @@ import {
   refreshLocationAccess,
 } from "../lib/locationAccess";
 import type { Role } from "./useAuth";
-
-export type ActiveLocationId = string | "all";
-
-interface ActiveLocationContextValue {
-  locationId: ActiveLocationId;
-  setLocationId: (id: ActiveLocationId) => void;
-  locations: InventoryLocation[];
-  /** True when the user may pick "All locations". */
-  canViewAll: boolean;
-  activeLocation: InventoryLocation | null;
-  refresh: () => Promise<void>;
-}
-
-const ActiveLocationContext = createContext<ActiveLocationContextValue | null>(null);
+import { ActiveLocationContext, type ActiveLocationId } from "./useActiveLocation";
 
 const STORAGE_KEY = "pos.activeLocation";
 
@@ -100,10 +87,4 @@ export function ActiveLocationProvider({
       {children}
     </ActiveLocationContext.Provider>
   );
-}
-
-export function useActiveLocation() {
-  const ctx = useContext(ActiveLocationContext);
-  if (!ctx) throw new Error("useActiveLocation must be used within ActiveLocationProvider");
-  return ctx;
 }
