@@ -169,7 +169,7 @@ export default function App() {
 }
 
 function AppInner({ tab, setTab, toasts, auth }: { tab: Tab; setTab: (t: Tab) => void; toasts: ReturnType<typeof useToasts>; auth: ReturnType<typeof useAuth> }) {
-  const { mode, isRestaurant, isHospitality, isPharmacy, isMechanic, isServices, getEnvMeta } = useBusinessMode();
+  const { mode, isRestaurant, isHospitality, isMechanic, isServices, getEnvMeta } = useBusinessMode();
   const isServiceMode = isRestaurant || isHospitality || isMechanic || isServices;
   const activeStoreId = auth.user!.activeStoreId ?? auth.user!.stores[0].id;
   const { appearance, toggleAppearance } = useTheme();

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ZraInvoice, ZraProduct, CashTransaction, CashTxType } from "../lib/types";
 import { formatMoney, formatDate, formatShortDate } from "../lib/money";
-import { toCSV, downloadCSV, parseCSV } from "../lib/csv";
+import { toCSV, downloadCSV } from "../lib/csv";
 import { downloadXlsx } from "../lib/spreadsheet";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { Modal } from "../components/Modal";
@@ -144,7 +144,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
     return () => {
       cancelled = true;
     };
-  }, [locationId, range, fromDate, toDate, refreshKey]);
+  }, [locationId, locFilter, range, fromDate, toDate, refreshKey]);
 
   if (loading) return <PageSkeleton />;
 
@@ -203,7 +203,7 @@ export function ManagementView({ toasts }: { toasts: Toasts }) {
           {sub === "company" && <CompanyReport sales={sales} products={products} cashTx={cashTx} toasts={toasts} />}
           {sub === "shift" && <ShiftReport sales={sales} cashTx={cashTx} toasts={toasts} />}
           {sub === "tax" && <TaxReport sales={sales} toasts={toasts} />}
-          {sub === "staff" && <StaffReport sales={sales} cashTx={cashTx} staff={staff} toasts={toasts} />}
+          {sub === "staff" && <StaffReport sales={sales} staff={staff} toasts={toasts} />}
           {sub === "receipts" && <ReceiptsReport sales={sales} toasts={toasts} />}
           {sub === "accounting" && <AccountingView toasts={toasts} />}
           {sub === "payroll" && <PayrollView toasts={toasts} />}
@@ -1214,7 +1214,7 @@ function TaxReport({ sales, toasts }: { sales: ZraInvoice[]; toasts: Toasts }) {
 
 /* ---------- Staff Report ---------- */
 
-function StaffReport({ sales, cashTx, staff, toasts }: { sales: ZraInvoice[]; cashTx: CashTransaction[]; staff: { id: string; full_name: string; email: string; role: string }[]; toasts: Toasts }) {
+function StaffReport({ sales, staff, toasts }: { sales: ZraInvoice[]; staff: { id: string; full_name: string; email: string; role: string }[]; toasts: Toasts }) {
   const staffSales = useMemo(() => {
     const map = new Map<string, { name: string; count: number; total: number; tax: number; items: number; refunds: number }>();
     for (const s of sales) {
@@ -1229,19 +1229,6 @@ function StaffReport({ sales, cashTx, staff, toasts }: { sales: ZraInvoice[]; ca
     }
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
   }, [sales]);
-
-  const staffCash = useMemo(() => {
-    const map = new Map<string, { name: string; payIn: number; payOut: number; expenses: number }>();
-    for (const t of cashTx) {
-      const name = t.created_by ?? "unknown";
-      const cur = map.get(name) ?? { name, payIn: 0, payOut: 0, expenses: 0 };
-      if (t.type === "pay_in") cur.payIn += Number(t.amount);
-      else if (t.type === "pay_out") cur.payOut += Number(t.amount);
-      else if (t.type === "expense") cur.expenses += Number(t.amount);
-      map.set(name, cur);
-    }
-    return map;
-  }, [cashTx]);
 
   const reportRows = staffSales.map((s) => ({
     cashier: s.name, transactions: s.count, items_sold: s.items,

@@ -1,23 +1,43 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocalProduct, LocalStockLevel, OutboxOp } from "../../src/lib/db";
 
 const STORE = "store-1";
 
 const remote = vi.hoisted(() => ({
-  products: [] as any[],
-  locations: [] as any[],
-  levels: [] as any[],
+  products: [] as unknown[],
+  locations: [] as unknown[],
+  levels: [] as unknown[],
 }));
 
+interface RemoteResult {
+  data: unknown[];
+  error: null;
+}
+
+interface QueryChain {
+  select(): QueryChain;
+  eq(): QueryChain;
+  then<TResult1 = RemoteResult, TResult2 = never>(
+    onFulfilled?: ((value: RemoteResult) => TResult1 | PromiseLike<TResult1>) | null,
+    onRejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2>;
+  catch<TResult = never>(
+    onRejected?: ((reason: unknown) => TResult | PromiseLike<TResult>) | null,
+  ): Promise<RemoteResult | TResult>;
+  finally(onFinally?: (() => void) | null): Promise<RemoteResult>;
+}
+
 vi.mock("../../src/lib/supabase", () => {
-  const makeQuery = (data: unknown[]) => {
-    const promise = Promise.resolve({ data, error: null });
-    const chain: any = {};
-    chain.select = () => chain;
-    chain.eq = () => chain;
-    chain.then = (onFulfilled: any, onRejected: any) => promise.then(onFulfilled, onRejected);
-    chain.catch = (onRejected: any) => promise.catch(onRejected);
-    chain.finally = (onFinally: any) => promise.finally(onFinally);
+  const makeQuery = (data: unknown[]): QueryChain => {
+    const promise = Promise.resolve<RemoteResult>({ data, error: null });
+    const chain: QueryChain = {
+      select: () => chain,
+      eq: () => chain,
+      then: (onFulfilled, onRejected) => promise.then(onFulfilled, onRejected),
+      catch: (onRejected) => promise.catch(onRejected),
+      finally: (onFinally) => promise.finally(onFinally ?? undefined),
+    };
     return chain;
   };
 
@@ -39,7 +59,7 @@ vi.mock("../../src/lib/supabase", () => {
 import { db } from "../../src/lib/db";
 import { refreshProducts } from "../../src/lib/repo/catalog";
 
-function product(id: string) {
+function product(id: string): LocalProduct {
   return {
     id,
     store_id: STORE,
@@ -60,11 +80,18 @@ function product(id: string) {
     cost_price: 0,
     is_service: false,
     is_shared: true,
-  };
+  } as unknown as LocalProduct;
 }
 
-function level(id: string, productId: string) {
-  return { id, store_id: STORE, product_id: productId, location_id: "loc-1", quantity: 1 };
+function level(id: string, productId: string): LocalStockLevel {
+  return {
+    id,
+    store_id: STORE,
+    product_id: productId,
+    location_id: "loc-1",
+    quantity: 1,
+    updated_at: new Date().toISOString(),
+  };
 }
 
 beforeEach(async () => {
@@ -81,8 +108,8 @@ describe("refreshProducts reconciliation", () => {
     remote.products = [product("keep")];
     remote.levels = [level("level-keep", "keep")];
 
-    await db.products.bulkPut([product("keep"), product("stale")] as any);
-    await db.stock_levels.bulkPut([level("level-keep", "keep"), level("level-stale", "stale")] as any);
+    await db.products.bulkPut([product("keep"), product("stale")]);
+    await db.stock_levels.bulkPut([level("level-keep", "keep"), level("level-stale", "stale")]);
 
     const count = await refreshProducts(STORE);
 
@@ -95,7 +122,7 @@ describe("refreshProducts reconciliation", () => {
   it("keeps a local product that still has an unsynced change", async () => {
     remote.products = [];
 
-    await db.products.put(product("pending") as any);
+    await db.products.put(product("pending"));
     await db.outbox.put({
       op_id: "op-1",
       store_id: STORE,
@@ -106,7 +133,7 @@ describe("refreshProducts reconciliation", () => {
       payload: {},
       created_at: new Date().toISOString(),
       next_attempt_at: 0,
-    } as any);
+    } as unknown as OutboxOp);
 
     await refreshProducts(STORE);
 
@@ -116,8 +143,8 @@ describe("refreshProducts reconciliation", () => {
   it("removes a stock row whose product row has already gone", async () => {
     remote.products = [product("keep")];
 
-    await db.products.put(product("keep") as any);
-    await db.stock_levels.put(level("level-orphan", "deleted-product") as any);
+    await db.products.put(product("keep"));
+    await db.stock_levels.put(level("level-orphan", "deleted-product"));
 
     await refreshProducts(STORE);
 

@@ -77,7 +77,6 @@ export function ProductsView({ toasts }: { toasts: Toasts }) {
   const { isRestaurant } = useBusinessMode();
   const itemLabel = isRestaurant ? "menu item" : "product";
   const itemLabelPlural = isRestaurant ? "menu items" : "products";
-  const categoryLabel = isRestaurant ? "category" : "department";
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<ZraProduct | null>(null);
   const [creating, setCreating] = useState(false);

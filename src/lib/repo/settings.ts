@@ -1,7 +1,5 @@
 import { db } from "../db";
 import { supabase } from "../supabase";
-import { getDeviceId } from "../device";
-import { makeOp } from "../sync/queue";
 
 const EMPTY = {
   enabled: false,

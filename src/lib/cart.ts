@@ -1,4 +1,4 @@
-import type { ZraProduct } from "./types";
+import type { VatCategory, ZraProduct } from "./types";
 import { lineNet, lineTax, lineTaxable, round2 } from "./money";
 
 /** A line in the point-of-sale cart. */
@@ -95,8 +95,8 @@ export function sumLines(lines: LineWithTotals[]): InvoiceTotals {
   let tax = 0;
   for (const l of lines) {
     subtotal += lineNet(l.unit_price, l.qty);
-    taxable += lineTaxable(l.unit_price, l.qty, l.vat_cat as any);
-    tax += lineTax(l.unit_price, l.qty, l.vat_cat as any);
+    taxable += lineTaxable(l.unit_price, l.qty, l.vat_cat as VatCategory);
+    tax += lineTax(l.unit_price, l.qty, l.vat_cat as VatCategory);
   }
   return {
     subtotal: round2(subtotal),

@@ -388,6 +388,9 @@ async function pendingRoleFunctions(storeId: string): Promise<Set<string>> {
  * keep their local value, so an offline change is never overwritten by a pull.
  */
 export async function refreshRolePermissions(storeId: string): Promise<RolePermissions> {
+  // Callers can run before the active store is known (startup, login screen).
+  // Never query PostgREST with an empty UUID filter.
+  if (!storeId) return readRolePermissions(storeId);
   if (!isOnline()) return readRolePermissions(storeId);
 
   const { data, error } = await supabase

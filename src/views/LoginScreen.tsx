@@ -10,7 +10,6 @@ const FEATURES = [
 ];
 
 function FeatureIcon({ name }: { name: string }) {
-  const common = "width=16 height=16 viewBox=0 0 24 24 fill=none stroke=currentColor strokeWidth=2 strokeLinecap=round strokeLinejoin=round";
   switch (name) {
     case "cart": return <svg {...{ width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" }}><path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13 5.4 5M7 13l-2 6h12" /><circle cx="9" cy="20" r="1.5" /><circle cx="17" cy="20" r="1.5" /></svg>;
     case "box": return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z" /><path d="M3 8v8l9 5 9-5V8" /><path d="M12 13v8" /></svg>;

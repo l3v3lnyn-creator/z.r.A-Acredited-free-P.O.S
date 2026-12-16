@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { supabase } from "../lib/supabase";
 import type { ZraInvoice } from "../lib/types";
@@ -38,27 +38,39 @@ export function SalesView({ toasts }: { toasts: Toasts }) {
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const storeId = getActiveStoreId();
     if (!storeId) { setSales([]); setLoading(false); return; }
     setLoading(true);
 
     // Cache-first: always load local data first
-    setSales(await localInvoices(storeId, { locationId }));
+    const cached = await localInvoices(storeId, { locationId });
+    setSales(cached);
     setLoading(false);
+    if (cached.length > 0) setError(null);
 
-    // Background refresh from Supabase if online
+    // Background refresh from Supabase if online. Keep cached sales on screen;
+    // only surface the error when there was nothing local to show.
     if (typeof navigator !== "undefined" && navigator.onLine !== false) {
       try {
         let q = supabase.from("zra_invoices").select("*").order("created_at", { ascending: false }).limit(200);
         if (locationId && locationId !== "all") q = q.eq("location_id", locationId);
         const { data, error } = await q;
-        if (!error && data) setSales((data as ZraInvoice[]) ?? []);
-      } catch (err) { /* ignore background refresh failure */ }
+        if (error) {
+          if (cached.length === 0) setError(error.message);
+        } else {
+          setError(null);
+          setSales((data as ZraInvoice[]) ?? []);
+        }
+      } catch (err) {
+        if (cached.length === 0) {
+          setError(err instanceof Error ? err.message : "Could not refresh sales");
+        }
+      }
     }
-  };
+  }, [locationId]);
 
-  useEffect(() => { load(); }, [locationId]);
+  useEffect(() => { void load(); }, [load]);
 
   const deleteSale = async (sale: ZraInvoice) => {
     if (!window.confirm("Are you sure? This will permanently delete the sale record.")) return;

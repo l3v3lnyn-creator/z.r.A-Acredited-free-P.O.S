@@ -440,7 +440,7 @@ Deno.serve(async (req: Request) => {
     }
     if (action === "refund") {
       if (req.method !== "POST") return jsonResponse(405, { error: "Method not allowed" });
-      const { invoice_id, reason } = await req.json() as { invoice_id: string; reason?: string };
+      const { invoice_id } = await req.json() as { invoice_id: string };
       const { data: origInv, error: origErr } = await supabase
         .from("zra_invoices").select("*").eq("id", invoice_id).eq("store_id", auth.storeId).maybeSingle();
       if (origErr || !origInv) return jsonResponse(404, { error: "Original invoice not found" });

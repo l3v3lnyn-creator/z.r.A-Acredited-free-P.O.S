@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ZraInvoice } from "../lib/types";
 import { formatMoney, formatDate } from "../lib/money";
 import { toCSV, downloadCSV } from "../lib/csv";
 import { downloadXlsx } from "../lib/spreadsheet";
-import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useTableSort } from "../hooks/useTableSort";
 import { EmptyState } from "../components/EmptyState";
 import { SortableTh } from "../components/SortableTh";
@@ -29,8 +28,6 @@ function receiptSortValue(sale: ZraInvoice, key: string): string | number {
 }
 
 export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProps) {
-  const { locationId: locFilter } = useActiveLocation();
-
   // Status filter state
   const [status, setStatus] = useState<"all" | "paid" | "credit" | "local" | "failed">("all");
   const [search, setSearch] = useState("");
@@ -128,7 +125,7 @@ export function ReceiptsReport({ sales, toasts, locationId }: ReceiptsReportProp
     await downloadXlsx("receipts-history.xlsx", "Receipts", reportRows);
   };
 
-  let selected: ZraInvoice | null = null;
+  const selected: ZraInvoice | null = null;
 
   return (
     <div className="p-4 sm:p-6">

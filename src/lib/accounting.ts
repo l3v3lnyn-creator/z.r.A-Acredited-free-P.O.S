@@ -824,7 +824,6 @@ export async function postSaleJournal(storeId: string, sale: SaleJournalInput): 
     if (existing) return;
 
     const gross = round2(sale.gross);
-    const taxable = round2(sale.taxable);
     const tax = round2(sale.tax);
     const paid = round2(sale.paidNow);
     const due = round2(sale.balanceDue);

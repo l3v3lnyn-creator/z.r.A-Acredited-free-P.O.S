@@ -13,7 +13,6 @@ import { useProducts } from "../hooks/useProducts";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { useZraSettings } from "../hooks/useZraSettings";
 import { useCustomers } from "../hooks/useCustomers";
-import { useSync } from "../hooks/useSync";
 import { useAuth } from "../hooks/useAuth";
 import { useRolePermissions } from "../hooks/useRolePermissions";
 import { hasPrivilege } from "../lib/permissions";
@@ -825,11 +824,6 @@ function SaleDiscountDialog({
       </div>
     </Modal>
   );
-}
-
-async function getTpin(): Promise<string | null> {
-  const { data } = await supabase.from("zra_public_config").select("tpin").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  return (data as { tpin?: string } | null)?.tpin ?? null;
 }
 
 type PaymentWaitOutcome = "success" | "failed" | "timeout";

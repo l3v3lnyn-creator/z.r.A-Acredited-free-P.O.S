@@ -180,8 +180,8 @@ export async function refreshMenu(storeId: string): Promise<number> {
   await db.transaction("rw", db.menu_categories, db.menu_items, async () => {
     const safeCats = categories.filter((c) => !pendingCats.has(c.id));
     const safeItems = items.filter((i) => !pendingItems.has(i.id));
-    if (safeCats.length > 0) await db.menu_categories.bulkPut(safeCats as any);
-    if (safeItems.length > 0) await db.menu_items.bulkPut(safeItems as any);
+    if (safeCats.length > 0) await db.menu_categories.bulkPut(safeCats as LocalMenuCategory[]);
+    if (safeItems.length > 0) await db.menu_items.bulkPut(safeItems as LocalMenuItem[]);
   });
 
   // Read path only: see refreshProducts — re-queueing server rows caused a loop.

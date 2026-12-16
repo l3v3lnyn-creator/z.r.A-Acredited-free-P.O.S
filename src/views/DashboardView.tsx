@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ZraInvoice, ZraProduct } from "../lib/types";
-import { formatMoney, formatShortDate } from "../lib/money";
-import { Spinner } from "../components/Spinner";
+import { formatMoney } from "../lib/money";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/Skeleton";
 import { useActiveLocation } from "../hooks/useActiveLocation";
@@ -210,7 +209,7 @@ function StatCard({
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function DashboardView({ toasts }: { toasts?: any }) {
+export function DashboardView() {
   const { locationId } = useActiveLocation();
   const [sales, setSales] = useState<ZraInvoice[]>([]);
   const [products, setProducts] = useState<ZraProduct[]>([]);

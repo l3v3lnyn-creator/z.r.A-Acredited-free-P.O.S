@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { InvoiceLine, OrderItem, RestaurantOrder, RestaurantTable, TableStatus, MenuItem, OrderCourse, ZraInvoice } from "../lib/types";
-import { formatMoney, lineNet, lineTax, lineTaxable, genLocalId, vatLabel } from "../lib/money";
+import { formatMoney, lineNet, lineTax, lineTaxable, vatLabel } from "../lib/money";
 import { fiscaliseInvoice, mapFiscalResponse, getSaleDetails, buildZraReceiptUrl } from "../lib/zra";
 import { requestPayment, pollPaymentStatus, confirmPayment, cancelPayment, getMmConfig, type MmProvider } from "../lib/mobileMoney";
 import { useMenu } from "../hooks/useMenu";
@@ -85,7 +85,7 @@ function elapsedLabel(iso: string): string { const m = elapsedMins(iso); if (m <
 export function RestaurantRegisterView({ toasts, onNavigate, cashierName }: { toasts: Toasts; onNavigate?: (tab: "tables" | "kitchen") => void; cashierName: string }) {
   const { locationId } = useActiveLocation();
   const { isHospitality } = useBusinessMode();
-  const { settings: zraSettings, loading: zraSettingsLoading } = useZraSettings();
+  const { settings: zraSettings } = useZraSettings();
   const { categories: menuCategories, items: menuItems, loading, error, reload } = useMenu(locationId);
   const spaceLabel = isHospitality ? "space" : "table";
   const spaceLabelPlural = isHospitality ? "spaces" : "tables";

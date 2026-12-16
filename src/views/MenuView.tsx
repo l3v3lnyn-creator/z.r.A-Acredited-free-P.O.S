@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { getActiveStoreId } from "../lib/activeStore";
 import { newId } from "../lib/db";
@@ -216,7 +216,7 @@ export function MenuView({ toasts }: { toasts: Toasts }) {
 
       {creating && <MenuItemForm categories={categories} locationId={locationId} toasts={toasts} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload(); }} />}
       {editing && <MenuItemForm categories={categories} locationId={locationId} item={editing} toasts={toasts} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
-      {importing && <ImportMenuModal items={items} categories={categories} locationId={locationId} toasts={toasts} onClose={() => setImporting(false)} onImported={reload} onSaved={() => { setImporting(false); reload(); }} />}
+      {importing && <ImportMenuModal items={items} locationId={locationId} toasts={toasts} onClose={() => setImporting(false)} onImported={reload} onSaved={() => { setImporting(false); reload(); }} />}
       {creatingCat && <CategoryForm locationId={locationId} toasts={toasts} onClose={() => setCreatingCat(false)} onSaved={() => { setCreatingCat(false); reload(); }} />}
       {editingCat && <CategoryForm category={editingCat} locationId={locationId} toasts={toasts} onClose={() => setEditingCat(null)} onSaved={() => { setEditingCat(null); reload(); }} />}
       {deleting && <DeleteItemConfirm item={deleting} toasts={toasts} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); reload(); }} />}
@@ -302,8 +302,8 @@ function createAutoPlu(name: string, used: Set<string>): string {
   return candidate;
 }
 
-function ImportMenuModal({ items, categories, locationId, toasts, onClose, onSaved, onImported }: {
-  items: MenuItem[]; categories: MenuCategory[]; locationId: string | "all";
+function ImportMenuModal({ items, locationId, toasts, onClose, onSaved, onImported }: {
+  items: MenuItem[]; locationId: string | "all";
   toasts: Toasts; onClose: () => void; onSaved: () => void; onImported: () => void;
 }) {
   const [preview, setPreview] = useState<SpreadsheetRow[]>([]);

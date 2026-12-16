@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { db } from "../lib/db";
-import { getSyncSnapshot, syncNow } from "../lib/sync/engine";
+import { syncNow } from "../lib/sync/engine";
 import { useSync } from "../hooks/useSync";
 import { formatDate } from "../lib/money";
 import type { ConflictRow, OutboxOp } from "../lib/db";

@@ -13,7 +13,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 const PROJECT_REF = "xphsiaksleeqvnaysmsv";
 const PAT_FILE =
   process.env.E2E_PAT_FILE ??

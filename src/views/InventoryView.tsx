@@ -8,7 +8,7 @@ import { createStockTake, deleteStockTake, listStockTakes, postStockTake, readSt
 import { useInventory, usePurchaseOrders, type InventoryRow, type LocationStockMap } from "../hooks/useInventory";
 import { useActiveLocation } from "../hooks/useActiveLocation";
 import { formatMoney, formatDate } from "../lib/money";
-import type { AdjustmentReasonCode, InventoryLocation, PurchaseOrder, PurchaseOrderItem, PurchaseOrderStatus, StockAdjustment, StockLevel } from "../lib/types";
+import type { AdjustmentReasonCode, InventoryLocation, PurchaseOrder, PurchaseOrderItem, PurchaseOrderStatus, StockAdjustment } from "../lib/types";
 import { Modal } from "../components/Modal";
 
 /* Inline SVG icons (lucide-react is not installed in this project) */
@@ -309,12 +309,12 @@ function AllInventory({ products, toasts, locations, stockLevels, onReload }: { 
   const [adjusting, setAdjusting] = useState<InventoryRow | null>(null);
   const [localEdits, setLocalEdits] = useState<Record<string, Partial<Record<EditField, string>>>>({});
 
-  const getEdit = (p: InventoryRow, field: EditField): string => {
+  const getEdit = useCallback((p: InventoryRow, field: EditField): string => {
     const ed = localEdits[p.id]?.[field];
     if (ed !== undefined) return ed;
     if (field === "qty") return String(p.location_qty ?? p.stock_quantity);
     return String(p[field]);
-  };
+  }, [localEdits]);
 
   const saveField = async (p: InventoryRow, field: EditField, raw: string) => {
     const num = Number(raw);
@@ -374,7 +374,7 @@ function AllInventory({ products, toasts, locations, stockLevels, onReload }: { 
       }
     });
     return list;
-  }, [products, statusFilter, query, sortKey, sortDir, localEdits]);
+  }, [products, statusFilter, query, sortKey, sortDir, getEdit]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => d === "asc" ? "desc" : "asc");

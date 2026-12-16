@@ -604,6 +604,11 @@ export class PosDatabase extends Dexie {
       stock_takes: "id, store_id, location_id, status, started_at, [store_id+started_at]",
       stock_take_lines: "id, store_id, stock_take_id, product_id, [stock_take_id+product_id]",
     });
+    // Stock lookups are keyed by store+product+location on the sale hot path.
+    this.version(16).stores({
+      stock_levels:
+        "id, store_id, product_id, location_id, [product_id+location_id], [store_id+product_id+location_id]",
+    });
   }
 }
 

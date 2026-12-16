@@ -47,6 +47,7 @@ export function BarcodeScannerModal({
     let cancelled = false;
     let stream: MediaStream | null = null;
     let timer: number | null = null;
+    const video = videoRef.current;
 
     const start = async () => {
       setStarting(true);
@@ -107,7 +108,7 @@ export function BarcodeScannerModal({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
       stream?.getTracks().forEach((track) => track.stop());
-      if (videoRef.current) videoRef.current.srcObject = null;
+      if (video) video.srcObject = null;
     };
   }, [open, supported]);
 

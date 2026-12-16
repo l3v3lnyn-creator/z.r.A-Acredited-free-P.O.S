@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
 import { getActiveStoreId } from "../lib/activeStore";
 import { readInventory, refreshAdjustments, refreshProducts } from "../lib/repo/catalog";
 import { readPurchaseOrders, refreshPurchaseOrders } from "../lib/repo/purchaseOrders";

@@ -307,7 +307,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
     }
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { load(); }, []);
 
   useEffect(() => {
     if (open !== "sync") return;
@@ -1084,7 +1084,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                       ? "border-brand-500 bg-brand-50 ring-2 ring-brand-200"
                       : "border-ink-200 hover:border-brand-300 hover:bg-brand-50/50"
                   }`}>
-                    <input type="radio" name="itemSharingMode" value="shared" checked={other?.item_sharing_mode === "shared"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "shared" })} className="h-4 w-4 text-brand-600 focus:ring-brand-500" />
+                    <input type="radio" name="itemSharingMode" value="shared" checked={other?.item_sharing_mode === "shared"} onChange={() => setOther({ ...other!, item_sharing_mode: "shared" })} className="h-4 w-4 text-brand-600 focus:ring-brand-500" />
                     <div>
                       <p className="font-semibold text-ink-900">Shared Across All</p>
                       <p className="text-sm text-ink-500">All environments see the same products. Best for single business with multiple views.</p>
@@ -1095,7 +1095,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                       ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200"
                       : "border-ink-200 hover:border-brand-300 hover:bg-amber-50/50"
                   }`}>
-                    <input type="radio" name="itemSharingMode" value="isolated" checked={other?.item_sharing_mode === "isolated"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "isolated" })} className="h-4 w-4 text-amber-600 focus:ring-amber-500" />
+                    <input type="radio" name="itemSharingMode" value="isolated" checked={other?.item_sharing_mode === "isolated"} onChange={() => setOther({ ...other!, item_sharing_mode: "isolated" })} className="h-4 w-4 text-amber-600 focus:ring-amber-500" />
                     <div>
                       <p className="font-semibold text-ink-900">Isolated Per Environment</p>
                       <p className="text-sm text-ink-500">Each environment has its own product catalog. Products are completely separate.</p>
@@ -1106,7 +1106,7 @@ export function SettingsView({ toasts }: { toasts: Toasts }) {
                       ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200"
                       : "border-ink-200 hover:border-brand-300 hover:bg-violet-50/50"
                   }`}>
-                    <input type="radio" name="itemSharingMode" value="selective" checked={other?.item_sharing_mode === "selective"} onChange={(e) => setOther({ ...other!, item_sharing_mode: "selective" })} className="h-4 w-4 text-violet-600 focus:ring-violet-500" />
+                    <input type="radio" name="itemSharingMode" value="selective" checked={other?.item_sharing_mode === "selective"} onChange={() => setOther({ ...other!, item_sharing_mode: "selective" })} className="h-4 w-4 text-violet-600 focus:ring-violet-500" />
                     <div>
                       <p className="font-semibold text-ink-900">Selective Sharing</p>
                       <p className="text-sm text-ink-500">Assign each product to specific environments. Mix of shared and isolated.</p>
@@ -1724,7 +1724,7 @@ function EnvironmentCard({ selected, onSelect, theme, title, subtitle, descripti
 
   useEffect(() => {
     if (hovered || selected) {
-      const newParticles = Array.from({ length: 12 }, (_, i) => ({
+      const newParticles = Array.from({ length: 12 }, () => ({
         x: Math.random() * 100,
         y: Math.random() * 100,
         delay: Math.random() * 2,
@@ -2017,32 +2017,6 @@ function HospitalityIcon() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 20V9M21 20v-6a3 3 0 0 0-3-3H8v6M3 17h18M7 11V8a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3" />
-    </svg>
-  );
-}
-
-function PharmacyIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z" />
-      <path d="m8.5 8.5 7 7" />
-    </svg>
-  );
-}
-
-function MechanicIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.77 3.77Z" />
-    </svg>
-  );
-}
-
-function ServicesIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
     </svg>
   );
 }
