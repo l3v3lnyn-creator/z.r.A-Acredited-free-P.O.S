@@ -70,6 +70,13 @@ export async function readProducts(storeId: string, locationId?: string | null):
   return mergeStock(active, levels);
 }
 
+/**
+ * PostgREST returns at most 1000 rows per request unless the caller pages.
+ * Reconciliation only runs below that cap so a truncated page can never look
+ * like "the server deleted the rest of the catalogue".
+ */
+const PRODUCT_PAGE_LIMIT = 1000;
+
 export async function refreshProducts(storeId: string): Promise<number> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
 
@@ -101,6 +108,34 @@ export async function refreshProducts(storeId: string): Promise<number> {
       // A queued movement is newer than this row; keep the local quantity.
       if (pendingStock.has(level.product_id)) continue;
       await putStockLevel({ ...level, quantity: Number(level.quantity), store_id: storeId });
+    }
+
+    // Reconcile with the server: archived and hard-deleted products are simply
+    // absent from the response, so drop local copies that are no longer listed.
+    // Unsynced rows stay put until their queued op drains.
+    if (products.length < PRODUCT_PAGE_LIMIT) {
+      const remoteIds = new Set(products.map((p) => p.id));
+      const local = await db.products.where({ store_id: storeId }).toArray();
+      const staleIds = local
+        .filter((p) => !remoteIds.has(p.id) && !pending.has(p.id) && !pendingStock.has(p.id))
+        .map((p) => p.id);
+      if (staleIds.length > 0) {
+        await db.products.bulkDelete(staleIds);
+      }
+
+      // A stock row can outlive its product row (for example when a queued
+      // product delete drained before the next refresh), so sweep orphans even
+      // when no product row looked stale this time.
+      const orphanLevels = (await db.stock_levels.where({ store_id: storeId }).toArray()).filter(
+        (l) =>
+          !remoteIds.has(l.product_id) && !pending.has(l.product_id) && !pendingStock.has(l.product_id),
+      );
+      const orphanIds = orphanLevels
+        .map((l) => l.id)
+        .filter((id): id is string => typeof id === "string");
+      if (orphanIds.length > 0) {
+        await db.stock_levels.bulkDelete(orphanIds);
+      }
     }
   });
 
