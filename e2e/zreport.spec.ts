@@ -1,5 +1,10 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import {
+  deleteCashByDescriptionPrefix,
+  deleteInvoicesByLocalidPrefix,
+  insertCashTransaction,
+  insertInvoice,
+} from "./support/backend";
 
 /**
  * Printed Z-report.
@@ -12,42 +17,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 const DAY = "2031-06-01";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -59,30 +29,47 @@ async function signIn(page: Page): Promise<void> {
 }
 
 test.beforeAll(async () => {
-  await managementQuery(`
-    delete from public.zra_invoices where localid like 'e2e-zreport-%';
-    delete from public.cash_transactions where description like 'e2e-zreport-%';
-    insert into public.zra_invoices
-      (store_id, localid, tpin, user_name, lines, tot_amt, payments, refund, created_at)
-    values
-      ('${STORE_ID}', 'e2e-zreport-cash', '', 'E2E Run', '[]'::jsonb, 10.00,
-       '[{"method":"cash","amount":10.00}]'::jsonb, false, '${DAY}T09:00:00Z'),
-      ('${STORE_ID}', 'e2e-zreport-card', '', 'E2E Run', '[]'::jsonb, 10.00,
-       '[{"method":"card","amount":10.00}]'::jsonb, false, '${DAY}T09:05:00Z'),
-      ('${STORE_ID}', 'e2e-zreport-refund', '', 'E2E Run', '[]'::jsonb, 5.00,
-       '[{"method":"cash","amount":5.00}]'::jsonb, true, '${DAY}T09:10:00Z');
-    insert into public.cash_transactions
-      (store_id, type, amount, category, description, created_at)
-    values
-      ('${STORE_ID}', 'pay_out', 3.00, 'float', 'e2e-zreport-payout', '${DAY}T09:15:00Z');
-  `);
+  await deleteInvoicesByLocalidPrefix("e2e-zreport-");
+  await deleteCashByDescriptionPrefix("e2e-zreport-");
+  await insertInvoice({
+    localid: "e2e-zreport-cash",
+    user_name: "E2E Run",
+    lines: [],
+    tot_amt: 10,
+    payments: [{ method: "cash", amount: 10 }],
+    refund: false,
+    created_at: `${DAY}T09:00:00Z`,
+  });
+  await insertInvoice({
+    localid: "e2e-zreport-card",
+    user_name: "E2E Run",
+    lines: [],
+    tot_amt: 10,
+    payments: [{ method: "card", amount: 10 }],
+    refund: false,
+    created_at: `${DAY}T09:05:00Z`,
+  });
+  await insertInvoice({
+    localid: "e2e-zreport-refund",
+    user_name: "E2E Run",
+    lines: [],
+    tot_amt: 5,
+    payments: [{ method: "cash", amount: 5 }],
+    refund: true,
+    created_at: `${DAY}T09:10:00Z`,
+  });
+  await insertCashTransaction({
+    type: "pay_out",
+    amount: 3,
+    category: "float",
+    description: "e2e-zreport-payout",
+    created_at: `${DAY}T09:15:00Z`,
+  });
 });
 
 test.afterAll(async () => {
-  await managementQuery(`
-    delete from public.zra_invoices where localid like 'e2e-zreport-%';
-    delete from public.cash_transactions where description like 'e2e-zreport-%';
-  `);
+  await deleteInvoicesByLocalidPrefix("e2e-zreport-");
+  await deleteCashByDescriptionPrefix("e2e-zreport-");
 });
 
 test.describe("printed Z-report", () => {

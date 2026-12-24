@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import { deleteInvoicesByLine, deleteProductsByPlu, findInvoicesByLine } from "./support/backend";
 
 /**
  * Split tender.
@@ -11,40 +11,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
 async function signIn(page: Page, navLabel: string): Promise<void> {
   await page.goto("/");
@@ -60,15 +26,8 @@ test.describe("split tender", () => {
   const name = `E2E Split Product ${plu.slice(-5)}`;
 
   test.afterAll(async () => {
-    await managementQuery(`
-      delete from public.stock_movements where product_id in (
-        select id from public.zra_products where plu = '${plu}'
-      );
-      delete from public.stock_levels where product_id in (
-        select id from public.zra_products where plu = '${plu}'
-      );
-      delete from public.zra_products where plu = '${plu}';
-    `);
+    await deleteInvoicesByLine(name);
+    await deleteProductsByPlu([plu]);
   });
 
   test("pay part cash and part card", async ({ page }) => {
@@ -110,12 +69,11 @@ test.describe("split tender", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select payments from public.zra_invoices
-             where lines @> '[{"description":"${name}"}]'::jsonb
-             order by created_at desc limit 1;`,
-          )) as Array<{ payments: Array<{ method: string; amount: number }> }> | null;
-          return rows?.[0]?.payments?.length ?? 0;
+          const rows = await findInvoicesByLine<{ payments: Array<{ method: string; amount: number }> }>(
+            name,
+            "payments",
+          );
+          return rows[0]?.payments?.length ?? 0;
         },
         { timeout: 60_000, intervals: [1_000, 2_000, 3_000] },
       )
