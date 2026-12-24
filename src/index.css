@@ -135,6 +135,18 @@ body {
   background: rgba(255, 255, 255, 0.04) !important;
 }
 
+/* Native <select> popups are painted by the OS/Chromium, not by .input.
+ * With color-scheme alone Windows keeps the list light while the options
+ * inherit the dark-mode light text, leaving every row invisible. Pin the
+ * option colours so open dropdowns stay readable in dark mode. */
+:root.dark select { color-scheme: dark; }
+:root.dark select option,
+:root.dark select optgroup {
+  background-color: #1c1a17;
+  color: #f3f1ec;
+}
+:root.dark select option:disabled { color: #787266; }
+
 /* Android/iOS display cutouts and gesture bars */
 .app-header {
   position: relative;
