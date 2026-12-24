@@ -38,3 +38,5 @@ blob-report
 
 # Superpowers plan workspace
 .superpowers/
+
+supabase/.temp/
