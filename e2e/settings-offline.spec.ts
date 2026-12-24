@@ -1,5 +1,12 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import {
+  STORE_ID,
+  deleteCashByDescription,
+  deleteRows,
+  findOtherSettings,
+  select,
+  setBusinessMode,
+} from "./support/backend";
 
 /**
  * Offline Settings + cash movements.
@@ -13,50 +20,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
 const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
-      });
-      if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-      return res.json();
-    } catch (err) {
-      lastError = err;
-      await new Promise((r) => setTimeout(r, 2_000));
-    }
-  }
-  throw lastError;
-}
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -75,13 +38,12 @@ test.describe("offline settings lists", () => {
   });
 
   test.afterAll(async () => {
-    await managementQuery(`
-      delete from public.restaurant_table_groups where store_id = '${STORE_ID}' and name = '${groupName}';
-      delete from public.cash_transactions where store_id = '${STORE_ID}' and description = '${payInNote}';
-      update public.other_settings
-         set business_mode = 'retail', updated_at = now()
-       where store_id = '${STORE_ID}';
-    `);
+    await deleteRows("restaurant_table_groups", {
+      store_id: `eq.${STORE_ID}`,
+      name: `eq.${groupName}`,
+    });
+    await deleteCashByDescription(payInNote);
+    await setBusinessMode("retail");
   });
 
   test("adds a table group with no network and syncs when back online", async ({ page, context }) => {
@@ -114,10 +76,12 @@ test.describe("offline settings lists", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select id from public.restaurant_table_groups where store_id = '${STORE_ID}' and name = '${groupName}';`,
-          )) as Array<{ id: string }> | null;
-          return rows?.length ?? 0;
+          const rows = await select<{ id: string }>("restaurant_table_groups", {
+            select: "id",
+            store_id: `eq.${STORE_ID}`,
+            name: `eq.${groupName}`,
+          });
+          return rows.length;
         },
         { timeout: 90_000, intervals: [2_000, 3_000, 5_000] },
       )
@@ -128,10 +92,8 @@ test.describe("offline settings lists", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select business_mode from public.other_settings where store_id = '${STORE_ID}' limit 1;`,
-          )) as Array<{ business_mode: string }> | null;
-          return rows?.[0]?.business_mode ?? null;
+          const rows = await findOtherSettings<{ business_mode: string }>("business_mode");
+          return rows[0]?.business_mode ?? null;
         },
         { timeout: 60_000, intervals: [2_000, 3_000, 5_000] },
       )
@@ -160,10 +122,12 @@ test.describe("offline settings lists", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select amount::text as amount from public.cash_transactions where store_id = '${STORE_ID}' and description = '${payInNote}';`,
-          )) as Array<{ amount: string }> | null;
-          return rows?.[0] ? Number(rows[0].amount) : null;
+          const rows = await select<{ amount: string }>("cash_transactions", {
+            select: "amount",
+            store_id: `eq.${STORE_ID}`,
+            description: `eq.${payInNote}`,
+          });
+          return rows[0] ? Number(rows[0].amount) : null;
         },
         { timeout: 90_000, intervals: [2_000, 3_000, 5_000] },
       )

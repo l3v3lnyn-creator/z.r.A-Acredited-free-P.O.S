@@ -1,5 +1,11 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import {
+  cleanupRestaurantOrders,
+  findInvoiceById,
+  findRestaurantOrder,
+  findRestaurantOrderItems,
+  setBusinessMode,
+} from "./support/backend";
 
 /**
  * Offline hospitality flow.
@@ -14,41 +20,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
 const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -64,35 +35,17 @@ test.describe("hospitality offline flow", () => {
   test.beforeAll(async () => {
     // The shared test store defaults to retail. Switch it to hospitality for
     // the duration of the run and put it back afterwards.
-    await managementQuery(
-      `update public.other_settings set business_mode = 'hospitality' where store_id = '${STORE_ID}';`,
-    );
+    await setBusinessMode("hospitality");
   });
 
   test.afterAll(async () => {
     try {
-      if (createdOrderNumbers.length > 0) {
-        const list = createdOrderNumbers.map((n) => `'${n.replace(/'/g, "''")}'`).join(",");
-        await managementQuery(`
-          delete from public.sale_payments where invoice_id in (
-            select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
-          );
-          delete from public.zra_invoices where id in (
-            select invoice_id from public.restaurant_orders where order_number in (${list}) and invoice_id is not null
-          );
-          delete from public.restaurant_order_items where order_id in (
-            select id from public.restaurant_orders where order_number in (${list})
-          );
-          delete from public.restaurant_orders where order_number in (${list});
-        `);
-      }
+      await cleanupRestaurantOrders(createdOrderNumbers);
     } finally {
       // Always put the store's environment back, even if cleanup failed.
       // Retail is the shared test store's baseline, so never inherit a mode
       // another interrupted run left behind.
-      await managementQuery(
-        `update public.other_settings set business_mode = 'retail' where store_id = '${STORE_ID}';`,
-      );
+      await setBusinessMode("retail");
     }
   });
 
@@ -151,32 +104,38 @@ test.describe("hospitality offline flow", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select status, invoice_id, total, table_number from public.restaurant_orders where order_number = '${orderNumber}' limit 1;`,
-          )) as Array<{ status: string; invoice_id: string | null; total: number; table_number: string }> | null;
-          return rows?.[0] ?? null;
+          const rows = await findRestaurantOrder<{
+            status: string;
+            invoice_id: string | null;
+            total: string | number;
+            table_number: string;
+          }>(orderNumber, "status,invoice_id,total,table_number");
+          return rows[0] ?? null;
         },
         { timeout: 90_000, intervals: [2_000, 3_000, 5_000] },
       )
       .toMatchObject({ status: "paid", table_number: "Takeaway" });
 
-    const row = ((await managementQuery(
-      `select status, invoice_id, total from public.restaurant_orders where order_number = '${orderNumber}' limit 1;`,
-    )) as Array<{ status: string; invoice_id: string | null; total: number }>)[0];
+    const row = (
+      await findRestaurantOrder<{ id: string; status: string; invoice_id: string | null; total: string | number }>(
+        orderNumber,
+        "id,status,invoice_id,total",
+      )
+    )[0];
     expect(row.invoice_id).toBeTruthy();
     expect(Number(row.total)).toBeGreaterThan(0);
 
-    const invoice = (await managementQuery(
-      `select id, sale_status, tot_amt from public.zra_invoices where id = '${row.invoice_id}' limit 1;`,
-    )) as Array<{ id: string; sale_status: string; tot_amt: number }>;
+    const invoice = await findInvoiceById<{ id: string; sale_status: string; tot_amt: string | number }>(
+      row.invoice_id!,
+      "id,sale_status,tot_amt",
+    );
     expect(invoice[0]?.sale_status).toBe("not_required");
     expect(Number(invoice[0]?.tot_amt)).toBeCloseTo(Number(row.total), 2);
 
-    const items = (await managementQuery(
-      `select product_name, quantity, status from public.restaurant_order_items where order_id = (
-        select id from public.restaurant_orders where order_number = '${orderNumber}' limit 1
-      );`,
-    )) as Array<{ product_name: string; quantity: number; status: string }>;
+    const items = await findRestaurantOrderItems<{ product_name: string; quantity: number; status: string }>(
+      row.id,
+      "product_name,quantity,status",
+    );
     expect(items.length).toBeGreaterThan(0);
     expect(items[0].product_name).toBe(itemName);
     expect(items.every((i) => i.status === "served")).toBe(true);

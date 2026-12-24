@@ -204,6 +204,68 @@ export function findProductByPlu<T = Record<string, unknown>>(
   return select<T>("zra_products", { select: columns, plu: `eq.${plu}`, limit: 1 });
 }
 
+export async function stockQuantityForProduct(productId: string): Promise<number> {
+  const rows = await select<{ quantity: string | number }>("stock_levels", {
+    select: "quantity",
+    product_id: `eq.${productId}`,
+  });
+  return rows.reduce((sum, row) => sum + Number(row.quantity), 0);
+}
+
+export function listStockMovements<T = { delta: string; reason: string }>(
+  productId: string,
+  columns = "delta,reason",
+  order = "created_at.asc",
+  limit?: number,
+): Promise<T[]> {
+  return select<T>("stock_movements", {
+    select: columns,
+    product_id: `eq.${productId}`,
+    order,
+    limit,
+  });
+}
+
+/** Inserts a product row directly, like an item created on another till. */
+export async function seedProduct(input: {
+  plu: string;
+  name: string;
+  sellingIncl?: number;
+  costPrice?: number;
+  stockQuantity?: number;
+}): Promise<string> {
+  const rows = await insertRows<{ id: string }>("zra_products", {
+    store_id: STORE_ID,
+    localid: input.plu,
+    plu: input.plu,
+    name: input.name,
+    type: "singleItem",
+    vat_cat: "STANDARD_RATED",
+    selling_incl: input.sellingIncl ?? 20,
+    department: "E2E",
+    archive: false,
+    stock_quantity: input.stockQuantity ?? 0,
+    cost_price: input.costPrice ?? 10,
+    item_status: "PENDING",
+  });
+  return rows[0]?.id ?? "";
+}
+
+export async function deleteProductById(productId: string): Promise<void> {
+  if (!productId) return;
+  const filter = `eq.${productId}`;
+  await deleteRows("stock_movements", { product_id: filter });
+  await deleteRows("stock_levels", { product_id: filter });
+  await deleteRows("stock_adjustments", { product_id: filter });
+  await deleteRows("zra_products", { id: filter });
+}
+
+export function listStockAdjustments<
+  T = { reason_code: string; quantity_change: string; notes: string | null },
+>(productId: string, columns = "reason_code,quantity_change,notes"): Promise<T[]> {
+  return select<T>("stock_adjustments", { select: columns, product_id: `eq.${productId}` });
+}
+
 export function findInvoicesByLine<T = Record<string, unknown>>(
   description: string,
   columns = "*",
@@ -247,6 +309,10 @@ export async function sumSalePaymentsForLine(description: string): Promise<numbe
 
 export async function deleteInvoicesByLocalidPrefix(prefix: string): Promise<void> {
   await deleteRows("zra_invoices", { localid: `like.${prefix}*` });
+}
+
+export async function deleteInvoiceByReceiptNo(receiptNo: string): Promise<void> {
+  await deleteRows("zra_invoices", { local_receipt_no: `eq.${receiptNo}` });
 }
 
 export async function deleteCashByDescriptionPrefix(prefix: string): Promise<void> {

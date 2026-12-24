@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import { deleteInvoiceByReceiptNo } from "./support/backend";
 
 /**
  * Receipt history search and filters.
@@ -11,41 +11,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -61,9 +26,7 @@ test.describe("receipt search and filters", () => {
   test.afterAll(async () => {
     if (!receiptNo) return;
     try {
-      await managementQuery(
-        `delete from public.zra_invoices where store_id = '${STORE_ID}' and local_receipt_no = '${receiptNo}';`,
-      );
+      await deleteInvoiceByReceiptNo(receiptNo);
     } catch {
       // The sale may not have synced yet; leaving it is harmless test data.
     }
