@@ -14,8 +14,6 @@ import { test, expect, type Page } from "@playwright/test";
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
 
-const OUT_DIR = "C:\\\\Users\\\\CHOLAR\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\dark";
-
 interface Finding {
   page: string;
   text: string;
@@ -112,9 +110,10 @@ async function audit(page: Page, pageName: string): Promise<Finding[]> {
   }, pageName);
 }
 
-test("dark mode contrast sweep", async ({ page }) => {
+test("dark mode contrast sweep", async ({ page }, testInfo) => {
   test.setTimeout(300_000);
-  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const outDir = testInfo.outputDir;
+  fs.mkdirSync(outDir, { recursive: true });
 
   await page.addInitScript(() => {
     window.localStorage.setItem("pos.appearance", "dark");
@@ -136,14 +135,14 @@ test("dark mode contrast sweep", async ({ page }) => {
     if (!(await tab.isVisible().catch(() => false))) continue;
     await tab.click();
     await page.waitForTimeout(1_800);
-    await page.screenshot({ path: path.join(OUT_DIR, `${name}.png`) });
+    await page.screenshot({ path: path.join(outDir, `${name}.png`) });
     findings.push(...(await audit(page, name)));
   }
 
   await page.locator('button[aria-label^="Account menu"]').click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.waitForTimeout(2_000);
-  await page.screenshot({ path: path.join(OUT_DIR, "Settings.png") });
+  await page.screenshot({ path: path.join(outDir, "Settings.png") });
   findings.push(...(await audit(page, "Settings")));
 
   for (const section of ["Printer", "Company", "Other"]) {
@@ -151,7 +150,7 @@ test("dark mode contrast sweep", async ({ page }) => {
     if (!(await card.isVisible().catch(() => false))) continue;
     await card.click();
     await page.waitForTimeout(900);
-    await page.screenshot({ path: path.join(OUT_DIR, `Settings-${section}.png`) });
+    await page.screenshot({ path: path.join(outDir, `Settings-${section}.png`) });
     findings.push(...(await audit(page, `Settings/${section}`)));
   }
 
@@ -162,7 +161,7 @@ test("dark mode contrast sweep", async ({ page }) => {
   if (await newProduct.isVisible().catch(() => false)) {
     await newProduct.click();
     await page.waitForTimeout(900);
-    await page.screenshot({ path: path.join(OUT_DIR, "ProductModal.png") });
+    await page.screenshot({ path: path.join(outDir, "ProductModal.png") });
     findings.push(...(await audit(page, "Product modal")));
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
@@ -179,7 +178,7 @@ test("dark mode contrast sweep", async ({ page }) => {
     if (await addPayIn.isVisible().catch(() => false)) {
       await addPayIn.click();
       await page.waitForTimeout(700);
-      await page.screenshot({ path: path.join(OUT_DIR, "CashModal.png") });
+      await page.screenshot({ path: path.join(outDir, "CashModal.png") });
       findings.push(...(await audit(page, "Cash modal")));
       await page.keyboard.press("Escape");
       await page.waitForTimeout(400);
@@ -188,11 +187,11 @@ test("dark mode contrast sweep", async ({ page }) => {
 
   await page.locator('button[aria-label^="Account menu"]').click();
   await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(OUT_DIR, "AccountMenu.png") });
+  await page.screenshot({ path: path.join(outDir, "AccountMenu.png") });
   findings.push(...(await audit(page, "Account menu")));
   await page.keyboard.press("Escape");
 
-  fs.writeFileSync(path.join(OUT_DIR, "audit.json"), JSON.stringify(findings, null, 2));
+  fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(findings, null, 2));
   console.log(`contrast findings: ${findings.length}`);
   for (const f of findings.slice(0, 40)) {
     console.log(`${f.page} | ${f.ratio} | ${f.color} on ${f.bg} | ${f.tag}.${f.cls} | ${f.text}`);
