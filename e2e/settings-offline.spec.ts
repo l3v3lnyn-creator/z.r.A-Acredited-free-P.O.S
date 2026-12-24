@@ -18,8 +18,8 @@ import {
  * Dexie and drain through list / cash_tx outbox ops.
  */
 
-const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
-const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
+const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
+const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");

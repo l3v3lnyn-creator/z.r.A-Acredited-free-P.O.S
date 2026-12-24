@@ -19,8 +19,8 @@ import {
  * ops (stock still moves through stock_movement).
  */
 
-const EMAIL = process.env.E2E_EMAIL ?? "llmulengachola@gmail.com";
-const PASSWORD = process.env.E2E_PASSWORD ?? "Lusaka2026!";
+const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
+const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
 
 async function signIn(page: Page, navLabel: string): Promise<void> {
   await page.goto("/");
