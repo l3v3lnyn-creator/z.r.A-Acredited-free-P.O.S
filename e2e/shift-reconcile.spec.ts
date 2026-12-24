@@ -1,5 +1,12 @@
-import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+import {
+  deleteCashByDescriptionPrefix,
+  deleteInvoicesByLocalidPrefix,
+  deleteShiftClosures,
+  findShiftClosures,
+  insertCashTransaction,
+  insertInvoice,
+} from "./support/backend";
 
 /**
  * Shift reconciliation.
@@ -15,46 +22,11 @@ import { test, expect, type Page } from "@playwright/test";
 
 const EMAIL = process.env.E2E_EMAIL ?? "e2e.run@lusaka.test";
 const PASSWORD = process.env.E2E_PASSWORD ?? "E2eLusaka2026!";
-const PROJECT_REF = "xphsiaksleeqvnaysmsv";
-const PAT_FILE =
-  process.env.E2E_PAT_FILE ??
-  [
-    `${process.env.USERPROFILE ?? ""}\\Desktop\\NyN\\New Text Document.txt`,
-    "C:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-    "D:\\Users\\CHOLAR\\Desktop\\NyN\\New Text Document.txt",
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  "";
-const STORE_ID = "54f24e3d-90ec-4443-9b57-a44073f17769";
 
 const DAY_A = "2031-05-05";
 const DAY_B = "2031-05-06";
 const DAY_C = "2031-05-07";
 const DAY_D = "2031-05-08";
-
-function managementToken(): string | null {
-  try {
-    const line = fs
-      .readFileSync(PAT_FILE, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith("sbp_"));
-    return line ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function managementQuery(query: string): Promise<unknown> {
-  const pat = managementToken();
-  if (!pat) return null;
-  const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  });
-  if (!res.ok) throw new Error(`Management query failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
 async function signIn(page: Page, navLabel: string): Promise<void> {
   await page.goto("/");
@@ -70,44 +42,58 @@ async function openShiftReport(page: Page, day: string): Promise<void> {
   await page.locator('input[type="date"]').fill(day);
 }
 
+const ALL_DAYS = [DAY_A, DAY_B, DAY_C, DAY_D];
+
+async function resetShiftData(): Promise<void> {
+  await deleteInvoicesByLocalidPrefix("e2e-shift-");
+  await deleteCashByDescriptionPrefix("e2e-shift-");
+  await deleteShiftClosures(ALL_DAYS);
+}
+
 test.beforeAll(async () => {
-  await managementQuery(`
-    delete from public.zra_invoices where localid like 'e2e-shift-%';
-    delete from public.cash_transactions where description like 'e2e-shift-%';
-  `);
+  await resetShiftData();
 });
 
 test.afterAll(async () => {
-  await managementQuery(`
-    delete from public.zra_invoices where localid like 'e2e-shift-%';
-    delete from public.cash_transactions where description like 'e2e-shift-%';
-    do $$
-    begin
-      if to_regclass('public.shift_closures') is not null then
-        delete from public.shift_closures
-        where shift_date in ('${DAY_A}', '${DAY_B}', '${DAY_C}', '${DAY_D}');
-      end if;
-    end $$;
-  `);
+  await resetShiftData();
 });
 
 test.describe("shift reconciliation", () => {
   test("expected cash follows float, cash sales, refunds and pay-outs", async ({ page }) => {
-    await managementQuery(`
-      insert into public.zra_invoices
-        (store_id, localid, tpin, user_name, lines, tot_amt, payments, refund, created_at)
-      values
-        ('${STORE_ID}', 'e2e-shift-cash', '', 'E2E Run', '[]'::jsonb, 10.00,
-         '[{"method":"cash","amount":10.00}]'::jsonb, false, '${DAY_A}T09:00:00Z'),
-        ('${STORE_ID}', 'e2e-shift-card', '', 'E2E Run', '[]'::jsonb, 10.00,
-         '[{"method":"card","amount":10.00}]'::jsonb, false, '${DAY_A}T09:05:00Z'),
-        ('${STORE_ID}', 'e2e-shift-refund', '', 'E2E Run', '[]'::jsonb, 5.00,
-         '[{"method":"cash","amount":5.00}]'::jsonb, true, '${DAY_A}T09:10:00Z');
-      insert into public.cash_transactions
-        (store_id, type, amount, category, description, created_at)
-      values
-        ('${STORE_ID}', 'pay_out', 3.00, 'float', 'e2e-shift-payout', '${DAY_A}T09:15:00Z');
-    `);
+    await insertInvoice({
+      localid: "e2e-shift-cash",
+      user_name: "E2E Run",
+      lines: [],
+      tot_amt: 10,
+      payments: [{ method: "cash", amount: 10 }],
+      refund: false,
+      created_at: `${DAY_A}T09:00:00Z`,
+    });
+    await insertInvoice({
+      localid: "e2e-shift-card",
+      user_name: "E2E Run",
+      lines: [],
+      tot_amt: 10,
+      payments: [{ method: "card", amount: 10 }],
+      refund: false,
+      created_at: `${DAY_A}T09:05:00Z`,
+    });
+    await insertInvoice({
+      localid: "e2e-shift-refund",
+      user_name: "E2E Run",
+      lines: [],
+      tot_amt: 5,
+      payments: [{ method: "cash", amount: 5 }],
+      refund: true,
+      created_at: `${DAY_A}T09:10:00Z`,
+    });
+    await insertCashTransaction({
+      type: "pay_out",
+      amount: 3,
+      category: "float",
+      description: "e2e-shift-payout",
+      created_at: `${DAY_A}T09:15:00Z`,
+    });
 
     await signIn(page, "Management");
     await openShiftReport(page, DAY_A);
@@ -125,13 +111,15 @@ test.describe("shift reconciliation", () => {
   });
 
   test("closing a shift records the variance and survives a reload", async ({ page }) => {
-    await managementQuery(`
-      insert into public.zra_invoices
-        (store_id, localid, tpin, user_name, lines, tot_amt, payments, refund, created_at)
-      values
-        ('${STORE_ID}', 'e2e-shift-day-b', '', 'E2E Run', '[]'::jsonb, 10.00,
-         '[{"method":"cash","amount":10.00}]'::jsonb, false, '${DAY_B}T09:00:00Z');
-    `);
+    await insertInvoice({
+      localid: "e2e-shift-day-b",
+      user_name: "E2E Run",
+      lines: [],
+      tot_amt: 10,
+      payments: [{ method: "cash", amount: 10 }],
+      refund: false,
+      created_at: `${DAY_B}T09:00:00Z`,
+    });
 
     await signIn(page, "Management");
     await openShiftReport(page, DAY_B);
@@ -171,13 +159,15 @@ test.describe("shift reconciliation", () => {
   });
 
   test("a shift closed offline uploads when the network returns", async ({ page }) => {
-    await managementQuery(`
-      insert into public.zra_invoices
-        (store_id, localid, tpin, user_name, lines, tot_amt, payments, refund, created_at)
-      values
-        ('${STORE_ID}', 'e2e-shift-day-d', '', 'E2E Run', '[]'::jsonb, 10.00,
-         '[{"method":"cash","amount":10.00}]'::jsonb, false, '${DAY_D}T09:00:00Z');
-    `);
+    await insertInvoice({
+      localid: "e2e-shift-day-d",
+      user_name: "E2E Run",
+      lines: [],
+      tot_amt: 10,
+      payments: [{ method: "cash", amount: 10 }],
+      refund: false,
+      created_at: `${DAY_D}T09:00:00Z`,
+    });
 
     await signIn(page, "Management");
     await openShiftReport(page, DAY_D);
@@ -196,11 +186,8 @@ test.describe("shift reconciliation", () => {
     await expect
       .poll(
         async () => {
-          const rows = (await managementQuery(
-            `select count(*)::int as n from public.shift_closures
-             where shift_date = '${DAY_D}' and variance = -5.00;`,
-          )) as Array<{ n: number }> | null;
-          return rows?.[0]?.n ?? 0;
+          const rows = await findShiftClosures<{ variance: string | number }>(DAY_D, "variance");
+          return rows.filter((row) => Number(row.variance) === -5).length;
         },
         { timeout: 60_000, intervals: [1_000, 2_000, 3_000] },
       )
